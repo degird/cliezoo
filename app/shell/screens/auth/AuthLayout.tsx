@@ -189,10 +189,9 @@ function inApp( wanted: string ): string | undefined {
  * Where to go after signing in: a same-site app URL from ?redirect=, else
  * the server's answer, else the app itself.
  *
- * The server's answer gets the same reading as the query string. Part of
- * it — the `next` of a magic link — began life as a `redirect` field the
- * person asking for the link filled in, so "the server said so" is not by
- * itself a reason to send a browser there.
+ * The server's answer gets the same reading as the query string: "the
+ * server said so" is not by itself a reason to send a browser anywhere
+ * outside the app.
  *
  * @param fallback Server-provided redirect.
  */

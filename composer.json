@@ -4,10 +4,6 @@
 	"type": "wordpress-plugin",
 	"license": "GPL-2.0-or-later",
 	"homepage": "https://cliezoo.com/",
-	"support": {
-		"source": "https://github.com/degird/cliezoo",
-		"issues": "https://github.com/degird/cliezoo/issues"
-	},
 	"require": {
 		"php": ">=8.1",
 		"lbuchs/webauthn": "^2.2",

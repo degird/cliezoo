@@ -79,7 +79,6 @@ final class Boot {
 			'locale'    => determine_locale(),
 			'security'  => array(
 				'passwordMin' => (int) $this->plugin->settings()->get( 'security', 'password_min_length', 10 ),
-				'magicLinks'  => (bool) $this->plugin->settings()->get( 'security', 'magic_links', true ),
 			),
 			'rtl'       => is_rtl(),
 			'workspace' => $this->workspace(),

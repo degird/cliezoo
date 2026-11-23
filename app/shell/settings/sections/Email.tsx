@@ -196,7 +196,7 @@ export default function Email() {
 						<TextField
 							label={ __( 'Server', 'cliezoo' ) }
 							description={ __(
-								'For example smtp.gmail.com, or email-smtp.eu-west-1.amazonaws.com.',
+								'The address of your mail server, for example smtp.example.com. Your email provider gives you this.',
 								'cliezoo'
 							) }
 							value={ text( 'smtp_host' ) }

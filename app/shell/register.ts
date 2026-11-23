@@ -3,13 +3,7 @@
  * app/modules/{module}/index.ts (and add-ons through window.cliezoo.app).
  */
 import { __ } from '@wordpress/i18n';
-import {
-	BellRing,
-	Home,
-	Inbox,
-	Settings,
-	UserRound,
-} from 'lucide-react';
+import { BellRing, Home, Inbox, Settings, UserRound } from 'lucide-react';
 import {
 	registerCommand,
 	registerNavItems,
@@ -72,16 +66,6 @@ export function registerCore(): void {
 			layout: 'bare',
 			component: () =>
 				import( /* webpackChunkName: "auth" */ './screens/auth/Login' ),
-		},
-		{
-			path: '/auth/magic/$token',
-			title: __( 'Sign in', 'cliezoo' ),
-			audience: 'guest',
-			layout: 'bare',
-			component: () =>
-				import(
-					/* webpackChunkName: "auth" */ './screens/auth/MagicContinue'
-				),
 		},
 		{
 			path: '/auth/reset',

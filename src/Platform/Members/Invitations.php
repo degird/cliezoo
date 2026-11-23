@@ -29,6 +29,10 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Cliezoo role that has no wp-admin powers), lets them accept with their
  * name and a password, and transfers workspace ownership.
  *
+ * Accounts are only ever made with wp_insert_user() for a person somebody
+ * signed in to the app chose to invite, and only with the two Cliezoo
+ * roles; nobody can register themselves, and an invitation never signs in.
+ *
  * Invite links are single-use tokens valid for 7 days. Accepting never
  * reveals whether other accounts exist; info and accept are rate-limited.
  */
@@ -250,12 +254,20 @@ final class Invitations {
 	}
 
 	/**
-	 * Accepts an invitation and signs the person in.
+	 * Accepts an invitation. It never signs anybody in.
+	 *
+	 * The link proves only that its holder can read the invitee's mailbox,
+	 * which is not the same as knowing the account's password or holding its
+	 * second step. So accepting turns the membership on (and, for an account
+	 * made for this invitation, sets the password the person just chose), and
+	 * then the person signs in like everybody else: with their password
+	 * through wp_authenticate(), then their two-step verification if it is
+	 * on, or with a passkey.
 	 *
 	 * @param string $token    Invite token.
 	 * @param string $name     Display name.
 	 * @param string $password Password (people new to the site only; ignored otherwise).
-	 * @return array<string, mixed> Session result.
+	 * @return array{accepted: bool, login: string} The address to sign in with next.
 	 * @throws ActionError When the link or password is invalid.
 	 */
 	public function accept( string $token, string $name, string $password ): array {
@@ -306,9 +318,15 @@ final class Invitations {
 			array(
 				'object_type' => 'members',
 				'object_id'   => (int) $member['id'],
-			)
+			),
+			'success',
+			$user_id
 		);
-		return $auth->start_session( $user_id, false );
+		// No session here: the app sends them to sign in, with this address filled in.
+		return array(
+			'accepted' => true,
+			'login'    => (string) $member['email'],
+		);
 	}
 
 	/**
@@ -363,10 +381,9 @@ final class Invitations {
 	 * else. This is the address to come back to, which is the one thing worth
 	 * saying at that moment.
 	 *
-	 * It never stops somebody getting in. Accepting an invitation ends with a
-	 * session, and a mail server that is down or misconfigured must not turn
-	 * that into a failure — so this is queued, and a queue that cannot run
-	 * leaves a person signed in rather than locked out.
+	 * It never stops somebody getting in. Accepting an invitation must not
+	 * fail because a mail server is down or misconfigured — so this is
+	 * queued, and a queue that cannot run still leaves the membership on.
 	 *
 	 * @param array<string, mixed> $member The member row, now active.
 	 * @return void

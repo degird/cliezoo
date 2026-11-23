@@ -272,8 +272,8 @@ final class Downloads {
 	 * X-Sendfile (Apache, LiteSpeed) takes the file's path. X-Accel-Redirect
 	 * (nginx) takes an address inside an `internal` location the host maps
 	 * to the private folder; it is never worked out from where WordPress
-	 * lives, which is wrong for subdirectory installs, a moved wp-content or
-	 * CLIEZOO_PRIVATE_DIR. With no location set, the file streams through PHP.
+	 * lives, which is wrong for subdirectory installs or a moved wp-content.
+	 * With no location set, the file streams through PHP.
 	 *
 	 * @param StorageDriver $driver Driver.
 	 * @param string        $key    Object key.

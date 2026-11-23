@@ -1,13 +1,12 @@
 /**
  * Account → Sign-in methods and connected accounts: what can sign you in
  * today. Free signs people in with this site's own accounts only —
- * password, two-step verification, passkeys and (when the workspace allows
- * it) emailed sign-in links — so the list says that plainly instead of
- * offering buttons for services that are not there.
+ * password, two-step verification and passkeys — so the list says that
+ * plainly instead of offering buttons for services that are not there.
  */
 import { __, _n, sprintf } from '@wordpress/i18n';
 import { KeyRound } from 'lucide-react';
-import { api, getBoot, useQuery } from '@cliezoo/data';
+import { api, useQuery } from '@cliezoo/data';
 import { Badge, Skeleton } from '@cliezoo/ui';
 
 interface Summary {
@@ -50,13 +49,6 @@ export default function ConnectedAccounts() {
 							summary.data.passkeys
 						),
 						on: summary.data.passkeys > 0,
-					},
-					{
-						label: __( 'Sign-in links by email', 'cliezoo' ),
-						state: getBoot().security.magicLinks
-							? __( 'Allowed', 'cliezoo' )
-							: __( 'Turned off', 'cliezoo' ),
-						on: getBoot().security.magicLinks,
 					},
 				]
 			: [];

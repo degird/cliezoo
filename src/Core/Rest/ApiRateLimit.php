@@ -25,7 +25,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Only API clients are counted. The app in a browser signs in with a cookie
  * and a REST nonce and is not limited here: it is the person themselves,
  * and counting it would write a transient on every click. The limits that
- * protect sign-in, magic links, public links, uploads and AI stay where they
+ * protect sign-in, password resets, public links, uploads and AI stay where they
  * are, whoever calls. The numbers are the same ones the API docs show, so
  * what is documented is what happens.
  */

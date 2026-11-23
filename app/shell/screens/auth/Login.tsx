@@ -1,10 +1,14 @@
 /**
- * Sign in: password (+ 2FA step), passkey, or an emailed sign-in link.
+ * Sign in: password (+ 2FA step), or a passkey.
+ *
+ * There is no passwordless sign-in by email link. Somebody who just
+ * accepted an invitation arrives here with `?login=` (their address) and
+ * `?invited=1`, and signs in with the password they chose.
  */
 import { useState, type FormEvent } from 'react';
 import { __ } from '@wordpress/i18n';
-import { KeyRound, Mail } from 'lucide-react';
-import { api, type ApiError } from '@cliezoo/data';
+import { KeyRound } from 'lucide-react';
+import { api, getBoot, type ApiError } from '@cliezoo/data';
 import { Alert, Button, Checkbox, Form, Link, TextField } from '@cliezoo/ui';
 import { AuthLayout } from './AuthLayout';
 import {
@@ -41,11 +45,26 @@ async function passkeyLogin( login: string ): Promise< LoginResult > {
 	).data;
 }
 
+/**
+ * The page's query string, with plain permalinks too (where it sits after
+ * the hash route).
+ */
+function query(): URLSearchParams {
+	const { pretty } = getBoot().routes;
+	return new URLSearchParams(
+		pretty
+			? window.location.search
+			: window.location.hash.replace( /^[^?]*/, '' )
+	);
+}
+
 export default function Login() {
-	const [ step, setStep ] = useState<
-		'password' | '2fa' | 'magic' | 'magic-sent'
-	>( 'password' );
-	const [ login, setLogin ] = useState( '' );
+	const params = query();
+	const invited = params.get( 'invited' ) === '1';
+	const [ step, setStep ] = useState< 'password' | '2fa' >( 'password' );
+	const [ login, setLogin ] = useState(
+		( params.get( 'login' ) ?? '' ).slice( 0, 200 )
+	);
 	const [ password, setPassword ] = useState( '' );
 	const [ remember, setRemember ] = useState( true );
 	const [ challenge, setChallenge ] = useState( '' );
@@ -102,20 +121,6 @@ export default function Login() {
 		} );
 	};
 
-	const submitMagic = ( event: FormEvent ) => {
-		event.preventDefault();
-		run( async () => {
-			await api.post( '/auth/magic', {
-				email: login,
-				redirect:
-					new URLSearchParams( window.location.search ).get(
-						'redirect'
-					) ?? '',
-			} );
-			setStep( 'magic-sent' );
-		} );
-	};
-
 	if ( step === '2fa' ) {
 		return (
 			<TwoFactorStep
@@ -128,61 +133,18 @@ export default function Login() {
 		);
 	}
 
-	if ( step === 'magic' || step === 'magic-sent' ) {
-		return (
-			<AuthLayout
-				title={
-					step === 'magic-sent'
-						? __( 'Check your email', 'cliezoo' )
-						: __( 'Email me a sign-in link', 'cliezoo' )
-				}
-				subtitle={
-					step === 'magic-sent'
-						? __(
-								'If an account exists for this address, a sign-in link is on its way. It works once and expires in 15 minutes.',
-								'cliezoo'
-							)
-						: undefined
-				}
-				footer={
-					<Button
-						variant="link"
-						onPress={ () => setStep( 'password' ) }
-					>
-						{ __( 'Back to sign in', 'cliezoo' ) }
-					</Button>
-				}
-			>
-				{ step === 'magic' && (
-					<Form onSubmit={ submitMagic } className="space-y-4">
-						{ error && <Alert tone="error">{ error }</Alert> }
-						<TextField
-							label={ __( 'Email', 'cliezoo' ) }
-							type="email"
-							value={ login }
-							onChange={ setLogin }
-							// eslint-disable-next-line jsx-a11y/no-autofocus -- Focus follows the step the user just chose.
-							autoFocus
-							isRequired
-							autoComplete="email"
-						/>
-						<Button
-							type="submit"
-							variant="primary"
-							className="w-full"
-							isPending={ busy }
-							icon={ <Mail size={ 16 } aria-hidden="true" /> }
-						>
-							{ __( 'Send link', 'cliezoo' ) }
-						</Button>
-					</Form>
-				) }
-			</AuthLayout>
-		);
-	}
-
 	return (
-		<AuthLayout title={ __( 'Sign in', 'cliezoo' ) }>
+		<AuthLayout
+			title={ __( 'Sign in', 'cliezoo' ) }
+			subtitle={
+				invited
+					? __(
+							'Your invitation is accepted. Sign in to continue.',
+							'cliezoo'
+						)
+					: undefined
+			}
+		>
 			<Form onSubmit={ submitPassword } className="space-y-4">
 				{ error && <Alert tone="error">{ error }</Alert> }
 				<TextField
@@ -198,6 +160,8 @@ export default function Login() {
 					value={ password }
 					onChange={ setPassword }
 					isRequired
+					// eslint-disable-next-line jsx-a11y/no-autofocus -- The address is filled in; the password is what is left.
+					autoFocus={ invited && login !== '' }
 					autoComplete="current-password"
 				/>
 				<div className="flex items-center justify-between">
@@ -217,14 +181,14 @@ export default function Login() {
 					{ __( 'Sign in', 'cliezoo' ) }
 				</Button>
 			</Form>
-			<div className="my-5 flex items-center gap-3 text-xs text-subtle">
-				<span className="h-px flex-1 bg-line" />
-				{ __( 'or', 'cliezoo' ) }
-				<span className="h-px flex-1 bg-line" />
-			</div>
-			<div className="space-y-2">
-				{ typeof window !== 'undefined' &&
-					'PublicKeyCredential' in window && (
+			{ typeof window !== 'undefined' &&
+				'PublicKeyCredential' in window && (
+					<>
+						<div className="my-5 flex items-center gap-3 text-xs text-subtle">
+							<span className="h-px flex-1 bg-line" />
+							{ __( 'or', 'cliezoo' ) }
+							<span className="h-px flex-1 bg-line" />
+						</div>
 						<Button
 							className="w-full"
 							icon={ <KeyRound size={ 16 } aria-hidden="true" /> }
@@ -237,16 +201,8 @@ export default function Login() {
 						>
 							{ __( 'Sign in with a passkey', 'cliezoo' ) }
 						</Button>
-					) }
-				<Button
-					className="w-full"
-					icon={ <Mail size={ 16 } aria-hidden="true" /> }
-					isDisabled={ busy }
-					onPress={ () => setStep( 'magic' ) }
-				>
-					{ __( 'Email me a sign-in link', 'cliezoo' ) }
-				</Button>
-			</div>
+					</>
+				) }
 		</AuthLayout>
 	);
 }

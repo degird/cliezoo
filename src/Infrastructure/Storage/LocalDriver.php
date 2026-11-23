@@ -16,10 +16,17 @@ if ( ! defined( 'ABSPATH' ) ) {
 // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Exception messages are returned as JSON by the REST layer and never printed as HTML.
 
 /**
- * Files live in `wp-content/uploads/cliezoo-private/{yyyy}/{mm}/{random}` (or
- * CLIEZOO_PRIVATE_DIR outside the web root) with random names, deny files
- * for Apache/IIS, and are only ever served through Policy-checked endpoints
- * or signed URLs (Blueprint §14.2).
+ * Files live in the uploads folder, resolved at runtime with
+ * wp_upload_dir(), in a folder named after the plugin:
+ * `{uploads}/cliezoo/{yyyy}/{mm}/{random}`. They have random names and no
+ * extension, the folder carries deny files for Apache and IIS and an empty
+ * index.html, and they are only ever served through Policy-checked
+ * endpoints or signed URLs (Blueprint §14.2). Nothing is written anywhere
+ * else: not to the plugin's folder, wp-content or outside the site.
+ *
+ * Only checked content reaches this folder: Uploads runs FileValidator on
+ * every chunk before upload_part() writes it, and on the whole file before
+ * it is kept. Code and archives are never stored.
  *
  * Streaming and chunk appends need native file functions; the WordPress
  * Filesystem API has no streaming or append support.
@@ -69,17 +76,28 @@ final class LocalDriver implements StorageDriver {
 	 * @return string
 	 */
 	public static function base(): string {
-		if ( defined( 'CLIEZOO_PRIVATE_DIR' ) && '' !== (string) CLIEZOO_PRIVATE_DIR ) {
-			$dir = untrailingslashit( (string) CLIEZOO_PRIVATE_DIR );
-		} else {
-			$uploads = wp_upload_dir( null, false );
-			$dir     = untrailingslashit( (string) $uploads['basedir'] ) . '/cliezoo-private';
-		}
+		$dir = self::folder();
 		if ( ! is_dir( $dir ) ) {
 			wp_mkdir_p( $dir );
 		}
 		self::protect( $dir );
 		return $dir;
+	}
+
+	/**
+	 * The private folder's path, without creating it: `{uploads}/cliezoo`.
+	 *
+	 * A site set up by Cliezoo 0.1.3 or earlier keeps its files in
+	 * `{uploads}/cliezoo-private`; that folder stays where it is, so no
+	 * stored file and no server rule pointing at it breaks.
+	 *
+	 * @return string
+	 */
+	public static function folder(): string {
+		$uploads = wp_upload_dir( null, false );
+		$root    = untrailingslashit( (string) $uploads['basedir'] );
+		$legacy  = $root . '/cliezoo-private';
+		return is_dir( $legacy ) ? $legacy : $root . '/cliezoo';
 	}
 
 	/**
@@ -91,13 +109,19 @@ final class LocalDriver implements StorageDriver {
 	public static function protect( string $dir ): void {
 		$files = array(
 			'.htaccess'  => "# Cliezoo private files.\n<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nDeny from all\n</IfModule>\n",
-			'index.php'  => "<?php\n// Silence is golden.\n",
+			'index.html' => '',
 			'web.config' => "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<configuration><system.webServer><authorization><deny users=\"*\" /></authorization></system.webServer></configuration>\n",
 		);
 		foreach ( $files as $name => $content ) {
 			if ( ! file_exists( $dir . '/' . $name ) ) {
 				file_put_contents( $dir . '/' . $name, $content );
 			}
+		}
+		// Older versions wrote a PHP "silence" index here; it goes, so the
+		// folder holds no code at all.
+		$old = $dir . '/index.php';
+		if ( is_file( $old ) && "<?php\n// Silence is golden.\n" === (string) file_get_contents( $old ) ) {
+			wp_delete_file( $old );
 		}
 	}
 
@@ -165,14 +189,18 @@ final class LocalDriver implements StorageDriver {
 	}
 
 	/**
-	 * Stores one chunk.
+	 * Stores one chunk that Uploads::rest_chunk() has already checked with
+	 * FileValidator::check_chunk() (allowed type, first bytes match it, no
+	 * code). The part has no extension and sits in the protected folder.
 	 *
 	 * @param array<string, mixed> $session Session.
 	 * @param int                  $part    Part number.
 	 * @param string               $data    Bytes.
 	 * @return void
+	 * @throws \Cliezoo\Core\Actions\ActionError When the bytes hold code (checked again here, whoever calls).
 	 */
 	public function upload_part( array $session, int $part, string $data ): void {
+		FileValidator::assert_no_code( $data );
 		$dir = self::local( self::base() . '/' . $session['tmp'] );
 		if ( ! is_dir( $dir ) ) {
 			wp_mkdir_p( $dir );
@@ -322,16 +350,27 @@ final class LocalDriver implements StorageDriver {
 	}
 
 	/**
-	 * Copies an object.
+	 * Copies a stored object to a new key, inside the private folder.
+	 *
+	 * Only objects that already passed FileValidator are here, and
+	 * Uploads::copy() asks for a copy only of a ready file of a type that is
+	 * still allowed — never an archive or code.
 	 *
 	 * @param string $key     Source key.
 	 * @param string $new_key Target key.
 	 * @return void
+	 * @throws \RuntimeException When the source is missing or the copy fails.
 	 */
 	public function copy( string $key, string $new_key ): void {
+		$source = $this->path( $key );
 		$target = $this->path( $new_key );
+		if ( ! is_file( $source ) ) {
+			throw new \RuntimeException( 'The file to copy is missing.' );
+		}
 		wp_mkdir_p( dirname( $target ) );
-		copy( $this->path( $key ), $target );
+		if ( ! copy( $source, $target ) ) {
+			throw new \RuntimeException( 'Could not copy the file.' );
+		}
 	}
 
 	/**

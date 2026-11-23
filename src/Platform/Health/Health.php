@@ -890,12 +890,11 @@ final class Health {
 				$label,
 				'fail',
 				__( 'The folder for private files cannot be written to, so nothing can be uploaded.', 'cliezoo' ),
-				__( 'Make the folder writable by the web server, or set CLIEZOO_PRIVATE_DIR in wp-config.php to one that is.', 'cliezoo' )
+				__( 'Make the uploads folder writable by the web server.', 'cliezoo' )
 			);
 		}
-		// Only a folder under the uploads folder has an address to try; one
-		// set elsewhere (CLIEZOO_PRIVATE_DIR) is the host's to keep out of
-		// reach, and usually is outside the site entirely.
+		// The folder is always under the uploads folder, so it has an
+		// address to try.
 		$uploads = wp_upload_dir( null, false );
 		$base    = wp_normalize_path( untrailingslashit( (string) $uploads['basedir'] ) );
 		$here    = wp_normalize_path( $dir );
@@ -938,8 +937,8 @@ final class Health {
 				'fail',
 				__( 'Private files can be downloaded by anybody who knows their address: the server ignores the folder’s deny rules (nginx does).', 'cliezoo' ),
 				sprintf(
-					/* translators: %s: the folder's address on the site, e.g. /wp-content/uploads/cliezoo-private. */
-					__( 'Deny access to %s in the server’s configuration, or set CLIEZOO_PRIVATE_DIR in wp-config.php to a folder outside the site.', 'cliezoo' ),
+					/* translators: %s: the folder's address on the site, e.g. /wp-content/uploads/cliezoo. */
+					__( 'Deny access to %s in the server’s configuration (on nginx, a location block with "deny all;").', 'cliezoo' ),
 					(string) wp_parse_url( $folder, PHP_URL_PATH )
 				)
 			);

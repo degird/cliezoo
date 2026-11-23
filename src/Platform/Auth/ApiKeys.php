@@ -27,6 +27,11 @@ if ( ! defined( 'ABSPATH' ) ) {
  *
  * Keys are made and revoked in the app, signed in — never by a request
  * that is itself signed with a key.
+ *
+ * A key is for a business's own data in Cliezoo (leads, clients, contacts,
+ * files), never for administering the site: ApiKeyScope holds it to the
+ * Cliezoo REST API (no wp/v2, no XML-RPC), and ApiAccess refuses every
+ * administrative Cliezoo operation made with it.
  */
 final class ApiKeys {
 
@@ -139,6 +144,22 @@ final class ApiKeys {
 		unset( $mine[ $uuid ] );
 		update_user_meta( $actor->user_id, self::META, $mine );
 		return array( 'revoked' => $uuid );
+	}
+
+	/**
+	 * Whether an application password is one Cliezoo made (and so is held to
+	 * the Cliezoo API by ApiKeyScope).
+	 *
+	 * @param int    $user_id Who it belongs to.
+	 * @param string $uuid    The application password.
+	 * @return bool
+	 */
+	public static function owns( int $user_id, string $uuid ): bool {
+		if ( $user_id <= 0 || '' === $uuid ) {
+			return false;
+		}
+		$mine = get_user_meta( $user_id, self::META, true );
+		return is_array( $mine ) && isset( $mine[ $uuid ] );
 	}
 
 	/**

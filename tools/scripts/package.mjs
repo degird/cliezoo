@@ -5,12 +5,13 @@
  *   node tools/scripts/package.mjs
  *
  * What ships is what WordPress runs — PHP, the built bundles,
- * templates, config, languages and the runtime part of vendor. The source
- * the bundles were built from, and the tools that build them, are
- * published at https://github.com/degird/cliezoo, which the readme links
- * to (WordPress.org guideline 4). Tests and developer tooling stay
- * behind. Nothing is uploaded anywhere:
- * the zip is written to dist/ for a person to check and publish.
+ * templates, languages and the runtime part of vendor — and, beside it,
+ * the human-readable source of every compiled file and the tools that
+ * build it: app/, tools/, package.json, package-lock.json,
+ * webpack.config.js, postcss.config.js, composer.json and composer.lock
+ * (WordPress.org guideline 4). readme.txt says how to rebuild. Nothing is
+ * uploaded anywhere: the zip is written to dist/ for a person to check
+ * and publish.
  */
 import { execFileSync } from 'node:child_process';
 import {
@@ -39,23 +40,18 @@ const EXCLUDE = new Set( [
 	'tests',
 	'node_modules',
 	'.cache',
-	'package-lock.json',
 	'phpunit.xml.dist',
 	// Written by tools/scripts/phpunit-config.mjs for the test runner; it
 	// was shipping in the release zip.
 	'phpunit.files.xml',
 	'.phpunit.result.cache',
-	'composer.lock',
 	'README.md',
 	'dist',
 	'.cache',
 	'.wp-env.json',
-	// The bundles' source and build setup: published in the repository.
-	'app',
-	'tools',
-	'package.json',
-	'webpack.config.js',
-	'postcss.config.js',
+	// The bundles' source (app/) and build setup (tools/, package.json,
+	// package-lock.json, webpack.config.js, postcss.config.js) ship: the
+	// plugin carries the source of everything it has compiled.
 ] );
 
 /**

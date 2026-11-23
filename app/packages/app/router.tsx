@@ -68,7 +68,7 @@ function history() {
 	if ( routes.pretty ) {
 		return createBrowserHistory();
 	}
-	// Plain permalinks: a server-side deep link (?cliezoo=/dash/auth/magic/…) becomes the hash route.
+	// Plain permalinks: a server-side deep link (?cliezoo=/dash/auth/invite/…) becomes the hash route.
 	if ( ! window.location.hash && routes.path ) {
 		window.history.replaceState(
 			null,
@@ -82,7 +82,7 @@ function history() {
 const GUEST_PATHS = /^\/(login|auth\/)/;
 
 // Token links stay reachable while signed in (they may be for another account).
-const TOKEN_PATHS = [ '/auth/magic/$token', '/auth/invite/$token' ];
+const TOKEN_PATHS = [ '/auth/invite/$token' ];
 
 /**
  * Builds the router from every registered route.

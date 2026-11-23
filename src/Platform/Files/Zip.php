@@ -14,6 +14,7 @@ use Cliezoo\Core\Plugin;
 use Cliezoo\Core\RateLimiter;
 use Cliezoo\Core\Request;
 use Cliezoo\Infrastructure\Crypto\Vault;
+use Cliezoo\Infrastructure\Storage\FileValidator;
 use Cliezoo\Infrastructure\Storage\LocalDriver;
 use Cliezoo\Infrastructure\Storage\StorageDriverRegistry;
 use Cliezoo\Infrastructure\Storage\Uploads;
@@ -363,6 +364,11 @@ final class Zip {
 		$used    = array();
 		$added   = 0;
 		foreach ( $rows as $row ) {
+			// Only checked files of a type Cliezoo keeps go in: never an
+			// archive or code that an older version may have stored.
+			if ( 'ready' !== (string) ( $row['status'] ?? 'ready' ) || ! FileValidator::extension_allowed( (string) ( $row['extension'] ?? '' ) ) ) {
+				continue;
+			}
 			$local = $drivers->get( (string) $row['storage_driver'] )->local_path( (string) $row['object_key'] );
 			if ( ! $local || ! is_readable( $local ) ) {
 				continue;

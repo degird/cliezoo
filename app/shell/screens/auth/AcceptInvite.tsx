@@ -1,6 +1,8 @@
 /**
  * Accept an invitation: confirm your name, choose a password when you are
- * new to the site, then you are signed in.
+ * new to the site. Accepting never signs anybody in: you are then sent to
+ * the sign-in page, with your address filled in, to sign in with your
+ * password (and two-step verification, if it is on) or a passkey.
  */
 import { useEffect, useState, type FormEvent } from 'react';
 import { useParams } from '@tanstack/react-router';
@@ -43,8 +45,17 @@ export default function AcceptInvite() {
 		setError( '' );
 		setFields( {} );
 		try {
-			await api.post( '/auth/invite/accept', { token, name, password } );
-			window.location.assign( appLink( '/' ) );
+			const accepted = (
+				await api.post< { accepted: boolean; login: string } >(
+					'/auth/invite/accept',
+					{ token, name, password }
+				)
+			).data;
+			const next = new URLSearchParams( {
+				login: accepted.login ?? info?.email ?? '',
+				invited: '1',
+			} );
+			window.location.assign( appLink( `/login?${ next.toString() }` ) );
 		} catch ( failure ) {
 			const apiError = failure as ApiError;
 			setError( apiError.message );

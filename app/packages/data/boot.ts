@@ -123,7 +123,7 @@ export interface Boot {
 		adminUrl: string;
 	};
 	locale: string;
-	security: { passwordMin: number; magicLinks: boolean };
+	security: { passwordMin: number };
 	rtl: boolean;
 	workspace: Workspace;
 	branding: Branding;
@@ -189,7 +189,7 @@ const FALLBACK: Boot = {
 		adminUrl: '',
 	},
 	locale: 'en_US',
-	security: { passwordMin: 10, magicLinks: true },
+	security: { passwordMin: 10 },
 	rtl: false,
 	workspace: {
 		name: '',

@@ -1,6 +1,6 @@
 /**
  * Settings → Security: password rules, required 2FA per role, API access
- * per role, sign-in length, magic links and new sign-in alerts.
+ * per role, sign-in length and new sign-in alerts.
  */
 import { __ } from '@wordpress/i18n';
 import { Checkbox, Switch, TextField } from '@cliezoo/ui';
@@ -129,12 +129,6 @@ export default function Security() {
 					) }
 				/>
 				<div className="space-y-3 self-center">
-					<Switch
-						isSelected={ !! v.magic_links }
-						onChange={ ( on ) => s.set( 'magic_links', on ) }
-					>
-						{ __( 'Allow sign-in links by email', 'cliezoo' ) }
-					</Switch>
 					<Switch
 						isSelected={ !! v.new_login_alerts }
 						onChange={ ( on ) => s.set( 'new_login_alerts', on ) }

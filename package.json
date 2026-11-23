@@ -1,17 +1,10 @@
 {
 	"name": "cliezoo",
-	"version": "0.1.2",
+	"version": "0.1.4",
 	"private": true,
 	"description": "Cliezoo client portal and business workspace (free plugin).",
 	"license": "GPL-2.0-or-later",
 	"homepage": "https://cliezoo.com/",
-	"repository": {
-		"type": "git",
-		"url": "git+https://github.com/degird/cliezoo.git"
-	},
-	"bugs": {
-		"url": "https://github.com/degird/cliezoo/issues"
-	},
 	"scripts": {
 		"build": "node -e \"require('fs').rmSync('build',{recursive:true,force:true})\" && wp-scripts build --config webpack.config.js && node tools/scripts/aria-locales.js .",
 		"dev": "wp-scripts start --config webpack.config.js"

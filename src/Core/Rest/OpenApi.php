@@ -153,7 +153,7 @@ final class OpenApi {
 			? __( 'Calls made with an application password are not limited on this site.', 'cliezoo' )
 			/* translators: 1: number of calls, 2: seconds. */
 			: sprintf( __( 'Calls made with an application password are limited to %1$d per user every %2$d seconds. Every such response carries X-RateLimit-Limit, X-RateLimit-Remaining and X-RateLimit-Reset (a Unix time); over the limit the answer is 429 with Retry-After.', 'cliezoo' ), $limit, $window );
-		return $said . ' ' . __( 'The app in a browser is not counted. Sign-in, magic links, public links, uploads and AI have their own, stricter limits, answered with 429 and Retry-After.', 'cliezoo' );
+		return $said . ' ' . __( 'The app in a browser is not counted. Sign-in, password resets, public links, uploads and AI have their own, stricter limits, answered with 429 and Retry-After.', 'cliezoo' );
 	}
 
 	/**

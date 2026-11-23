@@ -288,7 +288,7 @@ export function PortalDomain() {
 			</h2>
 			<p className="mt-1 text-sm text-muted">
 				{ __(
-					'Clients can open the portal at a domain of your own — clients.youragency.com — instead of a path on this site. Point the domain here at your DNS and have your host issue its certificate; we check both before anything moves.',
+					'Clients can open the portal at a domain of your own — clients.example.com — instead of a path on this site. Point the domain here at your DNS and have your host issue its certificate; we check both before anything moves.',
 					'cliezoo'
 				) }
 			</p>

@@ -288,7 +288,7 @@ msgid "Another plugin handles this address (%s)."
 msgstr ""
 
 #: src/Core/App/PortalDomain.php:116
-msgid "Use a domain name on its own, e.g. clients.youragency.com — no https://, no path."
+msgid "Use a domain name on its own, e.g. clients.example.com — no https://, no path."
 msgstr ""
 
 #: src/Core/App/PortalDomain.php:121
@@ -11583,7 +11583,7 @@ msgid "Lower-case letters, numbers and dashes, e.g. %s"
 msgstr ""
 
 #: build/chunks/app.settings.955dec81.js:5
-msgid "Clients can open the portal at a domain of your own — clients.youragency.com — instead of a path on this site. Point the domain here at your DNS and have your host issue its certificate; we check both before anything moves."
+msgid "Clients can open the portal at a domain of your own — clients.example.com — instead of a path on this site. Point the domain here at your DNS and have your host issue its certificate; we check both before anything moves."
 msgstr ""
 
 #: build/chunks/app.settings.955dec81.js:5
@@ -12303,7 +12303,7 @@ msgid "Server"
 msgstr ""
 
 #: build/chunks/app.settings.955dec81.js:14
-msgid "For example smtp.gmail.com, or email-smtp.eu-west-1.amazonaws.com."
+msgid "The address of your mail server, for example smtp.example.com. Your email provider gives you this."
 msgstr ""
 
 #: build/chunks/app.settings.955dec81.js:14

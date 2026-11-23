@@ -269,7 +269,7 @@ final class Members {
 		if ( $row['email'] !== $user->user_email ) {
 			$changes['email'] = $user->user_email;
 			/**
-			 * The member's email changed: sessions end and magic links become invalid (§31.3).
+			 * The member's email changed: sessions end and sign-in links (password reset, email confirmation) become invalid (§31.3).
 			 *
 			 * @param int    $user_id  User.
 			 * @param string $old      Old email.

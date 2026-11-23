@@ -77,6 +77,7 @@ final class ApiAccess {
 		'contacts.invite_cancel',
 		'contacts.portal',
 		'clients.portal',
+		'portal.invite_colleague',
 		// Who can reach which records.
 		'access.set_mode',
 		'access.grant',

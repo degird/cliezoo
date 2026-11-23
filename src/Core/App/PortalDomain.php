@@ -1,6 +1,6 @@
 <?php
 /**
- * The portal on the studio's own domain (clients.youragency.com).
+ * The portal on the studio's own domain (clients.example.com).
  *
  * @package Cliezoo
  */
@@ -15,7 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /**
  * A studio can put the app on a domain of its own, so that clients open
- * clients.youragency.com rather than a path on the marketing site. The
+ * clients.example.com rather than a path on the marketing site. The
  * domain is the studio's: they point it here at their DNS, and their host
  * issues the certificate for it. A WordPress plugin cannot obtain one — it
  * has no access to the web server, and asking for the credentials that
@@ -113,7 +113,7 @@ final class PortalDomain {
 			return $problems;
 		}
 		if ( ! preg_match( '/^(?!-)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.(?!-)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/', $host ) ) {
-			$problems[] = __( 'Use a domain name on its own, e.g. clients.youragency.com — no https://, no path.', 'cliezoo' );
+			$problems[] = __( 'Use a domain name on its own, e.g. clients.example.com — no https://, no path.', 'cliezoo' );
 			return $problems;
 		}
 		$own = strtolower( (string) wp_parse_url( home_url(), PHP_URL_HOST ) );

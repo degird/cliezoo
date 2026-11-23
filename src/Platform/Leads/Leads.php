@@ -111,8 +111,8 @@ final class Leads {
 	 *
 	 * By address first, because an email address is the one thing two
 	 * records for the same conversation nearly always share. Then by the
-	 * domain of that address, because "someone@acme.com" and
-	 * "someone.else@acme.com" are two people at one company a studio is
+	 * domain of that address, because "someone@example.com" and
+	 * "someone.else@example.com" are two people at one company a studio is
 	 * about to pitch to twice — a warning rather than a refusal, since
 	 * they are genuinely two leads.
 	 *

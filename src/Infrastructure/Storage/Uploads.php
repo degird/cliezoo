@@ -149,8 +149,10 @@ final class Uploads {
 			throw ActionError::validation( sprintf( __( 'Files can be up to %s MB.', 'cliezoo' ), number_format_i18n( $max / 1048576 ) ) );
 		}
 		$this->assert_room( $size );
-		$name   = FileValidator::display_name( (string) $in['name'] );
-		$ext    = strtolower( (string) pathinfo( $name, PATHINFO_EXTENSION ) );
+		$name = FileValidator::display_name( (string) $in['name'] );
+		// Before anything is stored: a type that may never be kept (an
+		// archive, code) is refused here, so not a byte of it is written.
+		$ext    = FileValidator::check_name( $name );
 		$driver = $this->driver_for( $data );
 		$most   = (int) ( $driver->capabilities()['max_object_size'] ?? 0 );
 		if ( $most > 0 && $size > $most ) {
@@ -292,11 +294,69 @@ final class Uploads {
 			if ( $part < 0 || $part >= (int) $row['upload_parts'] || strlen( $body ) > LocalDriver::CHUNK ) {
 				throw ActionError::validation( __( 'Invalid upload part.', 'cliezoo' ) );
 			}
-			$this->drivers()->get( (string) $row['storage_driver'] )->upload_part( $this->session( $row ), $part, $body );
+			$driver = $this->drivers()->get( (string) $row['storage_driver'] );
+			// The start of the file is what says what it is, so it comes
+			// first and is checked first; every app sends parts in order.
+			if ( $part > 0 && ! $this->has_head( $row, $driver ) ) {
+				throw ActionError::validation( __( 'Send the first part of the file first.', 'cliezoo' ) );
+			}
+			try {
+				// Checked before it is written, never after.
+				FileValidator::check_chunk( $body, (string) $row['extension'], 0 === $part );
+			} catch ( ActionError $refused ) {
+				$this->abandon( $row, $driver );
+				throw $refused;
+			}
+			$driver->upload_part( $this->session( $row ), $part, $body );
+			if ( 0 === $part ) {
+				set_transient( self::head_key( $row ), 1, DAY_IN_SECONDS );
+			}
 			return new \WP_REST_Response( array( 'data' => array( 'received' => $part ) ), 200 );
 		} catch ( ActionError $error ) {
 			return $error->to_wp_error();
 		}
+	}
+
+	/**
+	 * Transient that says an upload's first part was checked and stored.
+	 *
+	 * @param array<string, mixed> $row File row.
+	 * @return string
+	 */
+	private static function head_key( array $row ): string {
+		return 'cliezoo_upload_head_' . md5( (string) $row['uid'] );
+	}
+
+	/**
+	 * Whether an upload's first part has been checked and stored.
+	 *
+	 * @param array<string, mixed> $row    File row.
+	 * @param StorageDriver        $driver Driver.
+	 * @return bool
+	 */
+	private function has_head( array $row, StorageDriver $driver ): bool {
+		if ( get_transient( self::head_key( $row ) ) ) {
+			return true;
+		}
+		// Resuming after the transient went: the part itself is the proof.
+		return ( $driver instanceof LocalDriver || $driver instanceof StagedDriver )
+			&& in_array( 0, $driver->received_parts( $this->session( $row ) ), true );
+	}
+
+	/**
+	 * Ends an upload that was refused: its parts are deleted and it is
+	 * marked failed, so nothing of it stays.
+	 *
+	 * @param array<string, mixed> $row    File row.
+	 * @param StorageDriver        $driver Driver.
+	 * @return void
+	 */
+	private function abandon( array $row, StorageDriver $driver ): void {
+		if ( $driver instanceof LocalDriver || $driver instanceof StagedDriver ) {
+			$driver->cleanup( $this->session( $row ) );
+		}
+		delete_transient( self::head_key( $row ) );
+		$this->plugin->service( 'files' )->repository()->update( (int) $row['id'], array( 'status' => 'failed' ) );
 	}
 
 	/**
@@ -334,6 +394,7 @@ final class Uploads {
 		} catch ( \RuntimeException $e ) {
 			throw ActionError::validation( __( 'The upload is incomplete. Please try again.', 'cliezoo' ) );
 		}
+		delete_transient( self::head_key( $row ) );
 		$path = (string) ( $result['path'] ?? $driver->local_path( (string) $row['object_key'] ) );
 		try {
 			$check = FileValidator::validate( $path, (string) $row['name'] );
@@ -566,6 +627,13 @@ final class Uploads {
 			return $this->plugin->service( 'files' )->repository()->insert( $data + array_intersect_key( $row, array_flip( $keep ) ), $actor->member_id ? $actor->member_id : null );
 		}
 
+		// Only a file of a type Cliezoo still keeps is copied: an archive
+		// uploaded by an older version can be downloaded, never multiplied.
+		if ( 'ready' !== (string) ( $row['status'] ?? '' ) || ! FileValidator::extension_allowed( (string) $row['extension'] ) ) {
+			throw ActionError::validation( __( 'This type of file cannot be copied.', 'cliezoo' ) );
+		}
+		// The copy's name follows the same rules as an upload's.
+		FileValidator::check_name( (string) $data['name'] );
 		$this->assert_room( (int) $row['size'] );
 		$driver = $this->drivers()->get( (string) $row['storage_driver'] );
 		$key    = gmdate( 'Y/m' ) . '/' . strtolower( Ulid::generate() );

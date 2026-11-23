@@ -185,10 +185,10 @@ final class Uninstaller {
 	/**
 	 * Deletes the private files folder.
 	 *
-	 * The default folder (uploads/cliezoo-private) always goes. A folder
-	 * set with CLIEZOO_PRIVATE_DIR goes only when its name says it is
-	 * Cliezoo's: it was chosen by hand and could be anywhere, and deleting
-	 * the wrong folder recursively is not a mistake anybody gets back.
+	 * Cliezoo's folder in uploads (`uploads/cliezoo`, or `uploads/cliezoo-private`
+	 * on a site set up by 0.1.3 or earlier), and only a folder whose name
+	 * says it is Cliezoo's: deleting the wrong folder recursively is not a
+	 * mistake anybody gets back.
 	 *
 	 * @param string[]|null $folders Folders to delete (tests); null for Cliezoo's own.
 	 * @return bool Whether a folder was deleted.
@@ -196,10 +196,8 @@ final class Uninstaller {
 	public static function private_files( ?array $folders = null ): bool {
 		if ( null === $folders ) {
 			$uploads = wp_get_upload_dir();
-			$folders = array( trailingslashit( (string) $uploads['basedir'] ) . 'cliezoo-private' );
-			if ( defined( 'CLIEZOO_PRIVATE_DIR' ) && '' !== (string) CLIEZOO_PRIVATE_DIR ) {
-				$folders[] = untrailingslashit( (string) CLIEZOO_PRIVATE_DIR );
-			}
+			$root    = trailingslashit( (string) $uploads['basedir'] );
+			$folders = array( $root . 'cliezoo', $root . 'cliezoo-private' );
 		}
 		$folders = array_filter( $folders, array( self::class, 'is_ours' ) );
 		$deleted = false;

@@ -1,6 +1,6 @@
 <?php
 /**
- * Login, magic links, password reset and 2FA.
+ * Login, password reset and 2FA.
  *
  * @package Cliezoo
  */
@@ -184,20 +184,45 @@ final class AuthService {
 	}
 
 	/**
-	 * Sets auth cookies and records the login.
+	 * Finishes a sign-in whose credentials were already verified, and sets
+	 * the WordPress auth cookie.
+	 *
+	 * Only three callers reach this, each after the person proved who they
+	 * are: login() after wp_authenticate() accepted the password and no
+	 * second step is set up, complete_two_factor() after the password and a
+	 * valid TOTP or recovery code, and Passkeys::login() after a WebAuthn
+	 * assertion with user verification. Nothing signs anybody in from a link
+	 * or a token alone (there are no magic links, and accepting an
+	 * invitation never signs in).
+	 *
+	 * Before the cookie is set the account is run through WordPress's own
+	 * `authenticate` filter, exactly as wp_signon() would, so security plugins
+	 * that block an IP, a locked or banned account or a spam user on
+	 * multisite can still refuse it; and the core `wp_login` action fires
+	 * afterwards, so they see the login too.
 	 *
 	 * @param int  $user_id  User.
 	 * @param bool $remember Remember.
 	 * @return array<string, mixed>
+	 * @throws ActionError When WordPress (or a security plugin) refuses the account.
 	 */
 	public function start_session( int $user_id, bool $remember ): array {
 		$user = get_userdata( $user_id );
+		if ( ! $user instanceof \WP_User ) {
+			throw $this->invalid();
+		}
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Running the WordPress core authentication filter on purpose.
+		$checked = apply_filters( 'authenticate', $user, $user->user_login, '' );
+		if ( ! $checked instanceof \WP_User || (int) $checked->ID !== $user_id ) {
+			$error = is_wp_error( $checked ) ? $checked : new \WP_Error( 'cliezoo_login_failed', __( 'The email or password is not correct.', 'cliezoo' ) );
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Firing the WordPress core hook on purpose.
+			do_action( 'wp_login_failed', $user->user_login, $error );
+			throw $this->invalid();
+		}
 		wp_set_current_user( $user_id );
 		wp_set_auth_cookie( $user_id, $remember, is_ssl() );
-		if ( $user ) {
-			// Core login hook, so security and SSO plugins see logins made through the app.
-			do_action( 'wp_login', $user->user_login, $user ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Firing the WordPress core hook on purpose.
-		}
+		// Core login hook, so security and SSO plugins see logins made through the app.
+		do_action( 'wp_login', $user->user_login, $user ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Firing the WordPress core hook on purpose.
 		$this->after_login( $user_id );
 		$this->plugin->get( Members::class )->flush();
 		$actor = $this->plugin->actor();
@@ -275,69 +300,6 @@ final class AuthService {
 	public function logout(): array {
 		wp_logout();
 		return array( 'logged_out' => true );
-	}
-
-	/**
-	 * Emails a magic login link. Always answers the same way (no account enumeration).
-	 *
-	 * @param string $email    Email.
-	 * @param string $redirect App path to open after login.
-	 * @return array{sent: bool}
-	 */
-	public function send_magic_link( string $email, string $redirect = '' ): array {
-		$email = sanitize_email( $email );
-		if ( RateLimiter::hit( 'magic-ip:' . Request::ip(), 10, self::WINDOW ) || RateLimiter::hit( 'magic-email:' . strtolower( $email ), 3, self::WINDOW ) ) {
-			return array( 'sent' => true );
-		}
-		if ( ! $this->plugin->settings()->get( 'security', 'magic_links', true ) ) {
-			return array( 'sent' => true );
-		}
-		$user   = is_email( $email ) ? get_user_by( 'email', $email ) : false;
-		$member = $user ? $this->plugin->get( Members::class )->member_for( (int) $user->ID ) : null;
-		if ( $user && $member && 'active' === $member['status'] ) {
-			$token = $this->issue_token( (int) $user->ID, 'magic', 15 * MINUTE_IN_SECONDS, array( 'redirect' => mb_substr( sanitize_text_field( $redirect ), 0, 200 ) ) );
-			$this->plugin->get( Mailer::class )->send_template(
-				'magic_link',
-				$email,
-				array(
-					'recipient_name' => (string) $member['name'],
-					'url'            => trailingslashit( (string) apply_filters( 'cliezoo_app_url', home_url( '/dash/' ), 'client' === $member['kind'] ? 'client' : '' ) ) . 'auth/magic/' . $token,
-					'is_client'      => 'client' === $member['kind'],
-				),
-				array(
-					'member_id' => (int) $member['id'],
-					'category'  => 'security',
-				)
-			);
-		}
-		return array( 'sent' => true );
-	}
-
-	/**
-	 * Consumes a magic link (only from the Continue page's POST, §31.3).
-	 *
-	 * @param string $token Token.
-	 * @return array<string, mixed>
-	 * @throws ActionError When invalid.
-	 */
-	public function consume_magic_link( string $token ): array {
-		if ( RateLimiter::hit( 'magic-consume:' . Request::ip(), 20, self::WINDOW ) ) {
-			throw ActionError::rate_limited( __( 'Too many attempts. Please try again later.', 'cliezoo' ), self::WINDOW );
-		}
-		$row = $this->find_token( $token, 'magic' );
-		if ( ! $row ) {
-			throw new ActionError( 'cliezoo_link_expired', __( 'This login link has expired or was already used. Ask for a new one.', 'cliezoo' ), 401 );
-		}
-		$this->mark_used( $row );
-		$meta           = (array) json_decode( (string) $row['meta'], true );
-		$result         = $this->two_factor_enabled( (int) $row['user_id'] )
-			? array(
-				'two_factor_required' => true,
-				'challenge'           => $this->issue_token( (int) $row['user_id'], '2fa_challenge', 300, array( 'remember' => false ) ),
-			)
-			: $this->start_session( (int) $row['user_id'], false );
-		$result['next'] = (string) ( $meta['redirect'] ?? '' );
-		return $result;
 	}
 
 	/**

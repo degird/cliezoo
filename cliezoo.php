@@ -3,7 +3,7 @@
  * Plugin Name:       Cliezoo
  * Plugin URI:        https://cliezoo.com/
  * Description:       A simple client manager inside WordPress: leads, clients, contacts, files, an inbox and a home dashboard for your team.
- * Version:           0.1.2
+ * Version:           0.1.4
  * Requires at least: 7.0
  * Requires PHP:      8.1
  * Author:            Degird
@@ -20,7 +20,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'CLIEZOO_VERSION', '0.1.2' );
+define( 'CLIEZOO_VERSION', '0.1.4' );
 define( 'CLIEZOO_FILE', __FILE__ );
 define( 'CLIEZOO_PATH', plugin_dir_path( __FILE__ ) );
 define( 'CLIEZOO_URL', plugin_dir_url( __FILE__ ) );

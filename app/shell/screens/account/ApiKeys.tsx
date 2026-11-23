@@ -108,7 +108,7 @@ export default function ApiKeys() {
 			</h2>
 			<p className="mt-1 text-sm text-muted">
 				{ __(
-					'For a script, Zapier or another app to work with your leads, clients, contacts and files. A key acts as you, with what your role allows — no more — and it can never change passwords, people, roles or settings: those stay in the app. Its secret is shown once.',
+					'For a script, Zapier or another app to work with your leads, clients, contacts and files. A key works only with the Cliezoo API: it cannot reach the rest of WordPress (users, plugins, themes, site settings) or XML-RPC. It acts as you, with what your role allows — no more — and it can never change passwords, people, roles or settings: those stay in the app. Its secret is shown once.',
 					'cliezoo'
 				) }
 			</p>

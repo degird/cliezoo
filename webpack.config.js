@@ -23,7 +23,7 @@ const base = Array.isArray( defaults ) ? defaults[ 0 ] : defaults;
  * minification (the REPORT stage), so the minifier cannot strip it.
  */
 const sourceBanner = new webpack.BannerPlugin( {
-	banner: '/*! Cliezoo, compiled with webpack. Source: https://github.com/degird/cliezoo, in app/ (npm ci && npm run build). */',
+	banner: '/*! Cliezoo, compiled with webpack. Human-readable source: the app/ folder of this plugin. Rebuild with: npm ci && npm run build (see readme.txt, "Source code and build"). */',
 	raw: true,
 	test: /\.(js|css)$/,
 	stage: webpack.Compilation.PROCESS_ASSETS_STAGE_REPORT,

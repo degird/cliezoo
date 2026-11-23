@@ -15,7 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /**
  * Counts hits per key in a time window (transients, so an object cache makes
- * it shared across PHP workers). Used for logins, magic links, public
+ * it shared across PHP workers). Used for logins, password resets, public
  * tokens, form spam and MCP abuse limits.
  */
 final class RateLimiter {

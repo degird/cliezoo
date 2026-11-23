@@ -26,9 +26,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /**
- * App login, magic links (consumed only by a POST from the Continue page),
- * password reset, TOTP 2FA + recovery codes, passkeys, sessions, login
- * history, new-login alerts, password policy and required 2FA per role.
+ * App login (password through wp_authenticate(), then TOTP 2FA or a
+ * recovery code when it is on; or a passkey), password reset, sessions,
+ * login history, new-login alerts, password policy and required 2FA per
+ * role. There is no passwordless sign-in by email link.
  */
 final class AuthModule extends BaseModule {
 
@@ -153,6 +154,9 @@ final class AuthModule extends BaseModule {
 		$plugin->container()->set( ApiKeys::class, static fn(): ApiKeys => new ApiKeys() );
 		$plugin->container()->set( ApiSandbox::class, static fn(): ApiSandbox => new ApiSandbox() );
 		$plugin->get( ApiSandbox::class )->hooks();
+		// A key made in Cliezoo reaches the Cliezoo API and nothing else of
+		// WordPress: no wp/v2 users, plugins, themes or settings, no XML-RPC.
+		ApiKeyScope::hooks();
 		add_action(
 			'cliezoo_settings_updated',
 			static function ( string $module ) use ( $plugin ): void {
@@ -303,10 +307,6 @@ final class AuthModule extends BaseModule {
 					'type'    => 'boolean',
 					'default' => true,
 				),
-				'magic_links'          => array(
-					'type'    => 'boolean',
-					'default' => true,
-				),
 				'session_days'         => array(
 					'type'    => 'integer',
 					'minimum' => 1,
@@ -335,18 +335,6 @@ final class AuthModule extends BaseModule {
 	 */
 	public function email_templates( array $templates ): array {
 		$group                       = __( 'Portal and account', 'cliezoo' );
-		$templates['magic_link']     = array(
-			'group'        => $group,
-			'label'        => __( 'Magic login link', 'cliezoo' ),
-			/* translators: %s: workspace name placeholder. */
-			'subject'      => sprintf( __( 'Your login link for %s', 'cliezoo' ), '{{workspace.name}}' ),
-			/* translators: the {{…}} are placeholders the email fills in; leave them exactly as they are, and move them if the sentence needs it. */
-			'greeting'     => __( 'Hi {{recipient_name}},', 'cliezoo' ),
-			'body'         => '<p>' . __( 'Use the button below to log in. The link works once and expires in 15 minutes.', 'cliezoo' ) . '</p><p>' . __( 'If you did not ask for it, you can ignore this email.', 'cliezoo' ) . '</p>',
-			'button_label' => __( 'Log in', 'cliezoo' ),
-			'button_url'   => '{{url}}',
-			'variables'    => array( 'recipient_name', 'url', 'workspace.name' ),
-		);
 		$templates['password_reset'] = array(
 			'group'        => $group,
 			'label'        => __( 'Password reset', 'cliezoo' ),
@@ -455,9 +443,7 @@ final class AuthModule extends BaseModule {
 		$public = array(
 			'/auth/login'                  => static fn( array $in ) => $auth()->login( (string) ( $in['login'] ?? '' ), (string) ( $in['password'] ?? '' ), ! empty( $in['remember'] ) ),
 			'/auth/2fa'                    => static fn( array $in ) => $auth()->complete_two_factor( (string) ( $in['challenge'] ?? '' ), (string) ( $in['code'] ?? '' ), (string) ( $in['recovery_code'] ?? '' ) ),
-			'/auth/magic'                  => static fn( array $in ) => $auth()->send_magic_link( (string) ( $in['email'] ?? '' ), (string) ( $in['redirect'] ?? '' ) ),
-			'/auth/magic/consume'          => static fn( array $in ) => $auth()->consume_magic_link( (string) ( $in['token'] ?? '' ) ),
-			'/auth/password-reset'         => static fn( array $in ) => $auth()->send_reset( (string) ( $in['email'] ?? '' ) ),
+			'/auth/password-reset'       => static fn( array $in ) => $auth()->send_reset( (string) ( $in['email'] ?? '' ) ),
 			'/auth/password-reset/confirm' => static fn( array $in ) => $auth()->confirm_reset( (string) ( $in['token'] ?? '' ), (string) ( $in['password'] ?? '' ) ),
 			'/auth/passkey/login-options'  => static fn( array $in ) => $plugin->get( Passkeys::class )->login_options( (string) ( $in['login'] ?? '' ) ),
 			'/auth/passkey/login'          => static fn( array $in ) => $plugin->get( Passkeys::class )->login( $in ),

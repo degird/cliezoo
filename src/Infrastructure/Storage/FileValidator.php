@@ -22,6 +22,21 @@ if ( ! defined( 'ABSPATH' ) ) {
  * allowlist SVG sanitiser + the `cliezoo_file_scan` virus-scan hook
  * (Blueprint §14.4, §31.5).
  *
+ * Nothing that is code, a program or an archive is ever written, not even
+ * to the private folder, and the checks run before the bytes land:
+ *
+ * 1. check_name() when an upload starts, before anything is stored: the
+ *    type must be on the allowlist (no archives, no code) and no part of
+ *    the name may be a code type ("x.php.pdf").
+ * 2. check_chunk() on every chunk, before it is written: the first chunk
+ *    must look like the type it claims to be (not an archive, a program, a
+ *    script or HTML), and no chunk may hold a PHP tag.
+ * 3. validate() on the whole file, before it is kept: the same checks over
+ *    all of it, and every name inside a ZIP-based document (docx, xlsx…)
+ *    is read by ArchiveInspector, which refuses code, macros and archives.
+ *
+ * A file that fails any of them is deleted at once.
+ *
  * phpcs:disable WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Native DOM API properties.
  */
 final class FileValidator {
@@ -58,11 +73,6 @@ final class FileValidator {
 		'csv'     => '',
 		'json'    => '',
 		'xml'     => '',
-		'zip'     => '',
-		'rar'     => '',
-		'7z'      => '',
-		'gz'      => '',
-		'tar'     => '',
 		'mp4'     => '',
 		'mov'     => '',
 		'webm'    => '',
@@ -100,6 +110,135 @@ final class FileValidator {
 	private const BLOCKED_MIME = array( 'text/html', 'application/xhtml+xml', 'application/x-httpd-php', 'text/x-php', 'application/x-php', 'text/javascript', 'application/javascript', 'application/x-sh', 'text/x-shellscript', 'application/x-msdownload', 'application/x-dosexec', 'application/java-archive' );
 
 	/**
+	 * The allowlist, after the `cliezoo_allowed_extensions` filter. Archive
+	 * and code types are taken out again whatever the filter added: they
+	 * are never stored.
+	 *
+	 * @return array<string, string> Extension => expected MIME prefix.
+	 */
+	private static function allowed(): array {
+		/**
+		 * Allowed upload extensions. Archives and code types cannot be added.
+		 *
+		 * @param array $allowed Extension => expected MIME prefix.
+		 */
+		$allowed = (array) apply_filters( 'cliezoo_allowed_extensions', self::ALLOWED );
+		$allowed = array_change_key_case( $allowed, CASE_LOWER );
+		return array_diff_key( $allowed, array_flip( array_merge( ArchiveInspector::ARCHIVES, ArchiveInspector::CODE ) ) );
+	}
+
+	/**
+	 * Whether files of a type may be stored at all.
+	 *
+	 * @param string $extension Extension.
+	 * @return bool
+	 */
+	public static function extension_allowed( string $extension ): bool {
+		$extension = strtolower( $extension );
+		return '' !== $extension && array_key_exists( $extension, self::allowed() );
+	}
+
+	/**
+	 * Checks a file's name before anything of it is stored.
+	 *
+	 * @param string $name File name.
+	 * @return string The extension.
+	 * @throws ActionError When the type is not allowed.
+	 */
+	public static function check_name( string $name ): string {
+		$extension = strtolower( (string) pathinfo( $name, PATHINFO_EXTENSION ) );
+		if ( ! self::extension_allowed( $extension ) ) {
+			throw ActionError::validation( __( 'This type of file is not allowed.', 'cliezoo' ) );
+		}
+		// "invoice.php.pdf" is refused: some servers run a file by any
+		// part of its name, not only the last. ("acme.com.pdf" is fine.)
+		$parts = array_slice( explode( '.', strtolower( (string) wp_basename( $name ) ) ), 1, -1 );
+		if ( array_intersect( $parts, ArchiveInspector::SERVER_CODE ) ) {
+			throw ActionError::validation( __( 'This file name contains a code file type and cannot be uploaded.', 'cliezoo' ) );
+		}
+		return $extension;
+	}
+
+	/**
+	 * Checks one chunk of an upload before it is written.
+	 *
+	 * @param string $bytes     The chunk.
+	 * @param string $extension The type the upload says it is.
+	 * @param bool   $first     Whether it is the first chunk (the file's start).
+	 * @return void
+	 * @throws ActionError When the chunk may not be stored.
+	 */
+	public static function check_chunk( string $bytes, string $extension, bool $first ): void {
+		$extension = strtolower( $extension );
+		if ( ! self::extension_allowed( $extension ) ) {
+			throw ActionError::validation( __( 'This type of file is not allowed.', 'cliezoo' ) );
+		}
+		self::assert_no_code( $bytes );
+		if ( ! $first ) {
+			return;
+		}
+		$head = substr( $bytes, 0, 8192 );
+		self::check_head( $head, $extension );
+		if ( function_exists( 'finfo_open' ) && 'svg' !== $extension ) {
+			$finfo = finfo_open( FILEINFO_MIME_TYPE );
+			$mime  = $finfo ? (string) finfo_buffer( $finfo, $bytes ) : '';
+			if ( $finfo ) {
+				finfo_close( $finfo );
+			}
+			if ( in_array( $mime, self::BLOCKED_MIME, true ) ) {
+				throw ActionError::validation( __( 'This file looks like a script and cannot be uploaded.', 'cliezoo' ) );
+			}
+			$expected = (string) ( self::allowed()[ $extension ] ?? '' );
+			if ( '' !== $mime && '' !== $expected && ! str_starts_with( $mime, $expected ) ) {
+				throw ActionError::validation( __( 'The file content does not match its extension.', 'cliezoo' ) );
+			}
+		}
+	}
+
+	/**
+	 * Refuses bytes holding a PHP opening tag.
+	 *
+	 * @param string $bytes Bytes.
+	 * @return void
+	 * @throws ActionError When they do.
+	 */
+	public static function assert_no_code( string $bytes ): void {
+		if ( false !== stripos( $bytes, '<?php' ) ) {
+			throw self::contains_code();
+		}
+	}
+
+	/**
+	 * Checks the first bytes of a file against the type it claims to be.
+	 *
+	 * @param string $head      The first bytes (up to 8 KB).
+	 * @param string $extension Its type.
+	 * @return void
+	 * @throws ActionError When it is an archive, a program or a script.
+	 */
+	private static function check_head( string $head, string $extension ): void {
+		$kind = ArchiveInspector::kind( $head );
+		if ( 'zip' === $kind && ! in_array( $extension, ArchiveInspector::CONTAINERS, true ) ) {
+			throw ActionError::validation( __( 'Archives (zip, rar, 7z, tar…) cannot be uploaded. Upload the files themselves instead.', 'cliezoo' ) );
+		}
+		if ( null !== $kind && 'zip' !== $kind ) {
+			throw ActionError::validation( __( 'Archives and programs cannot be uploaded.', 'cliezoo' ) );
+		}
+		if ( 1 === preg_match( '/<\?php|<\?=|<script\s+language\s*=\s*["\']?php/i', $head ) ) {
+			throw self::contains_code();
+		}
+	}
+
+	/**
+	 * The refusal for a file holding code.
+	 *
+	 * @return ActionError
+	 */
+	private static function contains_code(): ActionError {
+		return ActionError::validation( __( 'This file contains code and cannot be uploaded.', 'cliezoo' ) );
+	}
+
+	/**
 	 * Validates a stored upload. Sanitises SVG in place.
 	 *
 	 * @param string $path Local path of the assembled file.
@@ -108,21 +247,14 @@ final class FileValidator {
 	 * @throws ActionError When the file is not allowed.
 	 */
 	public static function validate( string $path, string $name ): array {
-		$extension = strtolower( (string) pathinfo( $name, PATHINFO_EXTENSION ) );
-		/**
-		 * Allowed upload extensions.
-		 *
-		 * @param array $allowed Extension => expected MIME prefix.
-		 */
-		$allowed = (array) apply_filters( 'cliezoo_allowed_extensions', self::ALLOWED );
-		if ( '' === $extension || ! array_key_exists( $extension, $allowed ) ) {
-			throw ActionError::validation( __( 'This type of file is not allowed.', 'cliezoo' ) );
-		}
+		$extension = self::check_name( $name );
+		$head      = (string) file_get_contents( $path, false, null, 0, 8192 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local file header check.
+		self::check_head( $head, $extension );
 		$mime = self::sniff( $path );
 		if ( in_array( $mime, self::BLOCKED_MIME, true ) && 'svg' !== $extension ) {
 			throw ActionError::validation( __( 'This file looks like a script and cannot be uploaded.', 'cliezoo' ) );
 		}
-		$expected = (string) $allowed[ $extension ];
+		$expected = (string) self::allowed()[ $extension ];
 		if ( '' !== $expected && ! str_starts_with( $mime, $expected ) ) {
 			throw ActionError::validation( __( 'The file content does not match its extension.', 'cliezoo' ) );
 		}
@@ -130,8 +262,13 @@ final class FileValidator {
 			self::sanitize_svg_file( $path );
 			$mime = 'image/svg+xml';
 		}
-		if ( self::looks_like_php( $path ) && ! in_array( $extension, array( 'txt', 'md', 'csv', 'json', 'xml' ), true ) ) {
-			throw ActionError::validation( __( 'This file contains code and cannot be uploaded.', 'cliezoo' ) );
+		if ( self::looks_like_php( $path ) ) {
+			throw self::contains_code();
+		}
+		// A Word, Excel, OpenDocument… file is a ZIP inside: every name in it
+		// is read, and code, macros or archives refuse it.
+		if ( ArchiveInspector::is_zip( $head ) ) {
+			ArchiveInspector::inspect_file( $path, $extension );
 		}
 		/**
 		 * Virus-scan hook (e.g. ClamAV). Return false to reject.
@@ -168,14 +305,38 @@ final class FileValidator {
 	}
 
 	/**
-	 * Detects PHP open tags near the start of a file (polyglot uploads).
+	 * Detects PHP code in a file: any of the opening tags near the start
+	 * (polyglot uploads), and `<?php` anywhere in it.
 	 *
 	 * @param string $path Path.
 	 * @return bool
 	 */
 	private static function looks_like_php( string $path ): bool {
 		$head = (string) file_get_contents( $path, false, null, 0, 4096 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local file header check.
-		return 1 === preg_match( '/<\?php|<\?=|<script\s+language\s*=\s*["\']?php/i', $head );
+		if ( 1 === preg_match( '/<\?php|<\?=|<script\s+language\s*=\s*["\']?php/i', $head ) ) {
+			return true;
+		}
+		// The whole file, a megabyte at a time; each piece overlaps the last
+		// by a few bytes so a tag split between two is still found.
+		$handle = fopen( LocalDriver::local( $path ), 'rb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Streams a local upload; it may be gigabytes.
+		if ( false === $handle ) {
+			return true;
+		}
+		$carry = '';
+		$found = false;
+		while ( ! feof( $handle ) ) {
+			$piece = fread( $handle, 1048576 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- See above.
+			if ( false === $piece || '' === $piece ) {
+				break;
+			}
+			if ( false !== stripos( $carry . $piece, '<?php' ) ) {
+				$found = true;
+				break;
+			}
+			$carry = substr( $piece, -4 );
+		}
+		fclose( $handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- See above.
+		return $found;
 	}
 
 	/**
