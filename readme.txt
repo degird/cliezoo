@@ -5,7 +5,7 @@ Tags: crm, clients, contacts, leads, client management
 Requires at least: 7.0
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.1.4
+Stable tag: 0.1.5
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -74,7 +74,7 @@ Cliezoo only creates a WordPress account when a signed-in owner, admin or permit
 
 In your uploads folder, in a folder named `cliezoo` (found with `wp_upload_dir()`), protected from direct access with deny rules for Apache and IIS and served only through permission-checked downloads. On nginx, add a rule that denies that folder; Setup Health tells you if it is reachable.
 
-Documents, images, audio and video, design files and fonts are allowed. Archives (zip, rar, 7z, tar, gz…) and code (PHP, scripts, programs) are never accepted: each upload is checked before any of it is written — its type when it starts, every chunk before it is stored, and the whole file before it is kept — and Word, Excel, OpenDocument and similar ZIP-based documents are opened and refused if they hold code, macros or another archive.
+Documents, images, audio and video, design files and fonts are allowed. Archives (zip, rar, 7z, tar, gz…) and code (PHP, scripts, programs) are never accepted, and nothing is written before it is checked: the file's type is checked when the upload starts, and every chunk is checked before it is stored (together with the end of the chunk before it). Word, Excel, PowerPoint, OpenDocument and similar documents are ZIP files inside, with compressed contents, so they are uploaded in one piece (up to 25 MB, or less if the server allows less) and opened in memory first: every file in them is decompressed and read, and the document is refused, without anything being written, if it holds code, macros or another archive. Other files, such as large videos, still upload in resumable 5 MB chunks.
 
 = How much can I export at once? =
 
@@ -200,6 +200,11 @@ The PHP libraries ship as readable source, installed with Composer (`composer.js
 
 == Changelog ==
 
+= 0.1.5 =
+* Security: Word, Excel, PowerPoint, OpenDocument and similar ZIP-based documents are now uploaded in one piece and checked completely in memory — every file inside decompressed and read — before any of it is written to disk. A document holding code, macros or an archive is refused without being written, even temporarily. These documents can be up to 25 MB (less if the server allows less).
+* Security: every chunk of every other upload is also checked for hidden ZIP entries naming code or archives, and is read together with the end of the chunk before it, so nothing can hide across a chunk boundary. Chunks must arrive in order.
+* Other files, including large videos, still upload in resumable chunks as before.
+
 = 0.1.4 =
 * Security: sign-in links by email ("magic links") are removed. People sign in with their password (checked by WordPress's own `wp_authenticate()`), then two-step verification when it is on, or with a passkey.
 * Security: accepting an invitation no longer signs anybody in. It turns the membership on and sends the person to the sign-in page with their address filled in.
@@ -230,6 +235,9 @@ The PHP libraries ship as readable source, installed with Composer (`composer.js
 * First release.
 
 == Upgrade Notice ==
+
+= 0.1.5 =
+Security: ZIP-based documents (docx, xlsx, pptx…) are checked completely before anything is written. Recommended for everyone.
 
 = 0.1.4 =
 Security: no more email sign-in links, invitations no longer sign in, API keys reach only the Cliezoo API, and archives and code are never uploaded. Recommended for everyone.

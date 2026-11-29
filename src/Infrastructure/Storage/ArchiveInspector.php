@@ -30,7 +30,16 @@ if ( ! defined( 'ABSPATH' ) ) {
  * - an archive of any kind;
  * - Office macros (vbaProject.bin);
  * - a path that climbs out of the document ("../") or starts at the root;
- * - an encrypted entry, which cannot be looked into.
+ * - an encrypted entry, which cannot be looked into;
+ * - PHP code inside any entry, under any name: every entry is decompressed
+ *   (a piece at a time, within a limit) and read.
+ *
+ * Such documents are checked whole, in memory, before any byte of them is
+ * written (Uploads takes them in one piece; inspect_bytes()), and again on
+ * disk before they are kept (inspect_file()). Every chunk of every other
+ * file is also searched for ZIP entry headers naming code or an archive
+ * (assert_no_hidden_entries()), so a ZIP stuck onto a PDF or a video is
+ * refused before it is written as well.
  *
  * A document embedded in another (a chart's spreadsheet inside a slide
  * deck) is opened and checked the same way, one level deep; anything nested
@@ -76,6 +85,19 @@ final class ArchiveInspector {
 	 * Largest embedded document opened to be checked, in bytes.
 	 */
 	private const MOST_EMBEDDED = 67108864;
+
+	/**
+	 * Most bytes decompressed while checking one document (a "zip bomb"
+	 * stops here, refused).
+	 */
+	private const MOST_INFLATED = 536870912;
+
+	/**
+	 * Bytes decompressed so far for the document being checked.
+	 *
+	 * @var int
+	 */
+	private static int $inflated = 0;
 
 	/**
 	 * Whether bytes start like a ZIP file.
@@ -145,7 +167,8 @@ final class ArchiveInspector {
 	 * @throws ActionError When the document holds something not allowed, or cannot be read.
 	 */
 	public static function inspect_file( string $path, string $extension ): void {
-		$size   = (int) filesize( $path );
+		self::$inflated = 0;
+		$size           = (int) filesize( $path );
 		$handle = fopen( LocalDriver::local( $path ), 'rb' );
 		if ( false === $handle ) {
 			throw self::unreadable();
@@ -201,7 +224,9 @@ final class ArchiveInspector {
 			}
 			// iWork's own inner index is opened and checked, not refused.
 			if ( $iwork && 0 === $depth && 'index.zip' === $base ) {
-				self::inspect_embedded( $read, $entry );
+				if ( ! self::inspect_embedded( $read, $entry ) ) {
+					self::scan_entry( $read, $entry );
+				}
 				continue;
 			}
 			// The type, and every dotted part before it, so "x.php.xml" is
@@ -215,7 +240,130 @@ final class ArchiveInspector {
 				if ( $depth > 0 ) {
 					throw self::refused();
 				}
-				self::inspect_embedded( $read, $entry );
+				// An inner document is opened and every entry of it checked;
+				// anything else named like one is scanned as data below.
+				if ( self::inspect_embedded( $read, $entry ) ) {
+					continue;
+				}
+			}
+			// Its content too, decompressed: code is refused under any name.
+			self::scan_entry( $read, $entry );
+		}
+	}
+
+	/**
+	 * Checks a whole ZIP-based document held in memory, before any of it is
+	 * written anywhere.
+	 *
+	 * @param string $bytes     The complete file.
+	 * @param string $extension The document's type (docx, key…).
+	 * @return void
+	 * @throws ActionError When the document holds something not allowed, or cannot be read.
+	 */
+	public static function inspect_bytes( string $bytes, string $extension ): void {
+		self::$inflated = 0;
+		self::inspect(
+			static fn( int $offset, int $count ): string => ( $offset < 0 || $count <= 0 ) ? '' : (string) substr( $bytes, $offset, $count ),
+			strlen( $bytes ),
+			0,
+			in_array( strtolower( $extension ), array( 'key', 'pages', 'numbers' ), true )
+		);
+	}
+
+	/**
+	 * Decompresses one entry, a piece at a time, and refuses it when it holds
+	 * a PHP opening tag.
+	 *
+	 * @param callable             $read  Reader of the ZIP.
+	 * @param array<string, mixed> $entry Its central directory entry.
+	 * @return void
+	 * @throws ActionError When it holds code, or cannot be read.
+	 */
+	private static function scan_entry( callable $read, array $entry ): void {
+		$compressed = (int) $entry['csize'];
+		$method     = (int) $entry['method'];
+		if ( 0 === $compressed ) {
+			return;
+		}
+		if ( 0xFFFFFFFF === $compressed || ( 0 !== $method && 8 !== $method ) || ( 8 === $method && ! function_exists( 'inflate_init' ) ) ) {
+			throw self::unreadable();
+		}
+		$start   = self::data_start( $read, $entry );
+		$context = 8 === $method ? inflate_init( ZLIB_ENCODING_RAW ) : null;
+		if ( false === $context ) {
+			throw self::unreadable();
+		}
+		$carry = '';
+		for ( $at = 0; $at < $compressed; $at += 32768 ) {
+			$piece = (string) $read( $start + $at, (int) min( 32768, $compressed - $at ) );
+			if ( '' === $piece ) {
+				throw self::unreadable();
+			}
+			if ( null !== $context ) {
+				$piece = @inflate_add( $context, $piece, ZLIB_SYNC_FLUSH ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Corrupt data answers false, which is handled.
+				if ( ! is_string( $piece ) ) {
+					throw self::unreadable();
+				}
+			}
+			self::$inflated += strlen( $piece );
+			if ( self::$inflated > self::MOST_INFLATED ) {
+				throw self::unreadable();
+			}
+			if ( false !== stripos( $carry . $piece, '<?php' ) ) {
+				throw self::refused();
+			}
+			$carry = substr( $carry . $piece, -4 );
+		}
+	}
+
+	/**
+	 * Where an entry's data starts (after its local header).
+	 *
+	 * @param callable             $read  Reader of the ZIP.
+	 * @param array<string, mixed> $entry Its central directory entry.
+	 * @return int
+	 * @throws ActionError When the local header is not there.
+	 */
+	private static function data_start( callable $read, array $entry ): int {
+		$local = (string) $read( (int) $entry['offset'], 30 );
+		if ( 30 !== strlen( $local ) || "PK\x03\x04" !== substr( $local, 0, 4 ) ) {
+			throw self::unreadable();
+		}
+		$header = unpack( 'vname/vextra', substr( $local, 26, 4 ) );
+		if ( ! is_array( $header ) ) {
+			throw self::unreadable();
+		}
+		return (int) $entry['offset'] + 30 + (int) $header['name'] + (int) $header['extra'];
+	}
+
+	/**
+	 * Refuses bytes of any file that carry ZIP entry headers naming code or
+	 * an archive — a ZIP stuck onto a PDF or a video, say — before they are
+	 * written. Named entries only: a header is believed when its name looks
+	 * like a file name, so random binary data does not trip it.
+	 *
+	 * @param string $bytes One chunk.
+	 * @return void
+	 * @throws ActionError When it does.
+	 */
+	public static function assert_no_hidden_entries( string $bytes ): void {
+		foreach ( array( "PK\x03\x04" => array( 26, 30 ), "PK\x01\x02" => array( 28, 46 ) ) as $signature => $where ) {
+			$at = strpos( $bytes, $signature );
+			while ( false !== $at ) {
+				$length = unpack( 'v', (string) substr( $bytes, $at + $where[0], 2 ) );
+				$length = is_array( $length ) ? (int) $length[1] : 0;
+				if ( $length > 0 && $length <= 512 ) {
+					$name = (string) substr( $bytes, $at + $where[1], $length );
+					if ( strlen( $name ) === $length && 1 === preg_match( '#^[\x20-\x7E]+$#', $name ) ) {
+						$base  = strtolower( (string) wp_basename( str_replace( '\\', '/', $name ) ) );
+						$parts = array_slice( explode( '.', $base ), 1 );
+						$last  = (string) end( $parts );
+						if ( '' !== $last && ( in_array( $last, self::CODE, true ) || in_array( $last, self::ARCHIVES, true ) || array_intersect( $parts, self::SERVER_CODE ) || in_array( $base, array( '.htaccess', '.user.ini' ), true ) ) ) {
+							throw self::refused();
+						}
+					}
+				}
+				$at = strpos( $bytes, $signature, $at + 4 );
 			}
 		}
 	}
@@ -225,10 +373,10 @@ final class ArchiveInspector {
 	 *
 	 * @param callable             $read  Reader of the outer file.
 	 * @param array<string, mixed> $entry Its central directory entry.
-	 * @return void
+	 * @return bool Whether it was a ZIP and was checked (false: ordinary data).
 	 * @throws ActionError When it cannot be opened or holds something not allowed.
 	 */
-	private static function inspect_embedded( callable $read, array $entry ): void {
+	private static function inspect_embedded( callable $read, array $entry ): bool {
 		$compressed = (int) $entry['csize'];
 		$plain      = (int) $entry['usize'];
 		$method     = (int) $entry['method'];
@@ -238,15 +386,7 @@ final class ArchiveInspector {
 		if ( 8 === $method && ! function_exists( 'inflate_init' ) ) {
 			throw self::unreadable();
 		}
-		$local = (string) $read( (int) $entry['offset'], 30 );
-		if ( 30 !== strlen( $local ) || "PK\x03\x04" !== substr( $local, 0, 4 ) ) {
-			throw self::unreadable();
-		}
-		$header = unpack( 'vname/vextra', substr( $local, 26, 4 ) );
-		if ( ! is_array( $header ) ) {
-			throw self::unreadable();
-		}
-		$start = (int) $entry['offset'] + 30 + (int) $header['name'] + (int) $header['extra'];
+		$start = self::data_start( $read, $entry );
 
 		// A look at its first bytes: only an inner ZIP is opened further.
 		// Anything else (Figma's canvas.fig, say) is ordinary data, whose
@@ -257,7 +397,7 @@ final class ArchiveInspector {
 			throw self::unreadable();
 		}
 		if ( ! self::is_zip( $peek ) ) {
-			return;
+			return false;
 		}
 
 		if ( 0xFFFFFFFF === $compressed || 0xFFFFFFFF === $plain || $plain > self::MOST_EMBEDDED || $compressed > self::MOST_EMBEDDED ) {
@@ -276,6 +416,7 @@ final class ArchiveInspector {
 			strlen( $data ),
 			1
 		);
+		return true;
 	}
 
 	/**

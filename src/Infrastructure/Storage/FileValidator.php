@@ -165,15 +165,23 @@ final class FileValidator {
 	 * @param string $bytes     The chunk.
 	 * @param string $extension The type the upload says it is.
 	 * @param bool   $first     Whether it is the first chunk (the file's start).
+	 * @param string $before    The last bytes of the chunk before it, so that
+	 *                          nothing can hide across the boundary.
 	 * @return void
 	 * @throws ActionError When the chunk may not be stored.
 	 */
-	public static function check_chunk( string $bytes, string $extension, bool $first ): void {
+	public static function check_chunk( string $bytes, string $extension, bool $first, string $before = '' ): void {
 		$extension = strtolower( $extension );
 		if ( ! self::extension_allowed( $extension ) ) {
 			throw ActionError::validation( __( 'This type of file is not allowed.', 'cliezoo' ) );
 		}
-		self::assert_no_code( $bytes );
+		$seen = $before . $bytes;
+		self::assert_no_code( $seen );
+		// A ZIP-based document is checked whole, by check_document(); in any
+		// other file, a ZIP entry naming code or an archive is refused here.
+		if ( ! self::is_document( $extension ) ) {
+			ArchiveInspector::assert_no_hidden_entries( $seen );
+		}
 		if ( ! $first ) {
 			return;
 		}
@@ -193,6 +201,42 @@ final class FileValidator {
 				throw ActionError::validation( __( 'The file content does not match its extension.', 'cliezoo' ) );
 			}
 		}
+	}
+
+	/**
+	 * Whether a type is a ZIP-based document (docx, xlsx, pptx, odt…).
+	 *
+	 * These are uploaded in one piece and checked whole, in memory, before
+	 * anything of them is written: their contents are compressed, so a chunk
+	 * on its own cannot show what is inside.
+	 *
+	 * @param string $extension Extension.
+	 * @return bool
+	 */
+	public static function is_document( string $extension ): bool {
+		return in_array( strtolower( $extension ), ArchiveInspector::CONTAINERS, true );
+	}
+
+	/**
+	 * Checks a complete ZIP-based document held in memory, before any of it
+	 * is written: every name in it, and every entry decompressed and read.
+	 *
+	 * @param string $bytes     The whole file.
+	 * @param string $extension Its type.
+	 * @return void
+	 * @throws ActionError When it holds code, macros or an archive, or cannot be read.
+	 */
+	public static function check_document( string $bytes, string $extension ): void {
+		// A ZIP from the start, or one with something put in front of it
+		// (its end record is still there): opened and checked either way.
+		if ( ArchiveInspector::is_zip( $bytes ) || false !== strpos( $bytes, "PK\x05\x06" ) ) {
+			ArchiveInspector::inspect_bytes( $bytes, $extension );
+			return;
+		}
+		// Named like a document but not a ZIP (Figma's own binary format,
+		// say): nothing compressed in it to hide behind, but a ZIP stuck on
+		// further along is still looked for.
+		ArchiveInspector::assert_no_hidden_entries( $bytes );
 	}
 
 	/**

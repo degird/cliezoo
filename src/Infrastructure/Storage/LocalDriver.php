@@ -191,7 +191,11 @@ final class LocalDriver implements StorageDriver {
 	/**
 	 * Stores one chunk that Uploads::rest_chunk() has already checked with
 	 * FileValidator::check_chunk() (allowed type, first bytes match it, no
-	 * code). The part has no extension and sits in the protected folder.
+	 * code, no hidden ZIP entries, read together with the end of the part
+	 * before). A ZIP-based document (docx, xlsx…) arrives here only as one
+	 * whole part, after FileValidator::check_document() opened it in memory
+	 * and read every entry. The part has no extension and sits in the
+	 * protected folder.
 	 *
 	 * @param array<string, mixed> $session Session.
 	 * @param int                  $part    Part number.
@@ -206,6 +210,24 @@ final class LocalDriver implements StorageDriver {
 			wp_mkdir_p( $dir );
 		}
 		file_put_contents( $dir . '/part-' . str_pad( (string) $part, 6, '0', STR_PAD_LEFT ), $data ); // Local file (self::local()).
+	}
+
+	/**
+	 * The last bytes of a part already stored, so the next part can be
+	 * checked together with them (nothing hides across the boundary).
+	 *
+	 * @param array<string, mixed> $session Session.
+	 * @param int                  $part    Part number.
+	 * @param int                  $length  How many bytes.
+	 * @return string
+	 */
+	public function part_tail( array $session, int $part, int $length ): string {
+		$file = self::local( self::base() . '/' . $session['tmp'] . '/part-' . str_pad( (string) $part, 6, '0', STR_PAD_LEFT ) );
+		$size = is_file( $file ) ? (int) filesize( $file ) : 0;
+		if ( $size <= 0 || $length <= 0 ) {
+			return '';
+		}
+		return (string) file_get_contents( $file, false, null, max( 0, $size - $length ) );
 	}
 
 	/**

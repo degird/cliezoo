@@ -152,7 +152,19 @@ final class Uploads {
 		$name = FileValidator::display_name( (string) $in['name'] );
 		// Before anything is stored: a type that may never be kept (an
 		// archive, code) is refused here, so not a byte of it is written.
-		$ext    = FileValidator::check_name( $name );
+		$ext = FileValidator::check_name( $name );
+		// A Word, Excel, OpenDocument… file comes in one piece, so it can be
+		// checked whole in memory before any of it is written.
+		$document = FileValidator::is_document( $ext );
+		if ( $document && $size > self::document_limit() ) {
+			throw ActionError::validation(
+				sprintf(
+					/* translators: %s: size limit in MB. */
+					__( 'Word, Excel, PowerPoint and similar documents can be up to %s MB. Make the file smaller or save it as a PDF.', 'cliezoo' ),
+					number_format_i18n( self::document_limit() / 1048576, 0 )
+				)
+			);
+		}
 		$driver = $this->driver_for( $data );
 		$most   = (int) ( $driver->capabilities()['max_object_size'] ?? 0 );
 		if ( $most > 0 && $size > $most ) {
@@ -164,7 +176,8 @@ final class Uploads {
 		$name = $this->unique_name( $name, $data );
 		// Straight to the storage only when the uploader can and the
 		// storage allows it; the file is still checked here on complete.
-		$direct  = ! empty( $in['direct'] ) && ! empty( $driver->capabilities()['presigned_upload'] );
+		// Never for a document, which must pass through here to be checked.
+		$direct  = ! $document && ! empty( $in['direct'] ) && ! empty( $driver->capabilities()['presigned_upload'] );
 		$session = $driver->create_upload_session(
 			$key,
 			array(
@@ -173,8 +186,14 @@ final class Uploads {
 				'direct' => $direct,
 			)
 		);
-		$parts   = max( 1, (int) ceil( $size / max( 1, (int) $session['chunk_size'] ) ) );
-		$row     = $this->plugin->service( 'files' )->repository()->insert(
+		if ( $document ) {
+			// One part, the whole file: the app sends parts of `chunk_size`.
+			$session['mode']       = 'proxy';
+			$session['direct']     = null;
+			$session['chunk_size'] = max( 1, $size );
+		}
+		$parts = max( 1, (int) ceil( $size / max( 1, (int) $session['chunk_size'] ) ) );
+		$row   = $this->plugin->service( 'files' )->repository()->insert(
 			$data + array(
 				'name'           => $name,
 				'kind'           => 'upload',
@@ -289,20 +308,34 @@ final class Uploads {
 		try {
 			$actor = $this->plugin->actor();
 			$row   = $this->own_upload( $actor, (string) $request['uid'] );
-			$part  = (int) $request['part'];
-			$body  = (string) $request->get_body();
-			if ( $part < 0 || $part >= (int) $row['upload_parts'] || strlen( $body ) > LocalDriver::CHUNK ) {
+			$part     = (int) $request['part'];
+			$body     = (string) $request->get_body();
+			$document = FileValidator::is_document( (string) $row['extension'] );
+			$largest  = $document ? self::document_limit() : LocalDriver::CHUNK;
+			if ( $part < 0 || $part >= (int) $row['upload_parts'] || strlen( $body ) > $largest ) {
 				throw ActionError::validation( __( 'Invalid upload part.', 'cliezoo' ) );
 			}
+			// A document is the whole file in this one request, or nothing:
+			// it is checked complete, never a piece of it.
+			if ( $document && ( 0 !== $part || strlen( $body ) !== (int) $row['size'] ) ) {
+				throw ActionError::validation( __( 'Send the whole document in one piece.', 'cliezoo' ) );
+			}
 			$driver = $this->drivers()->get( (string) $row['storage_driver'] );
-			// The start of the file is what says what it is, so it comes
-			// first and is checked first; every app sends parts in order.
-			if ( $part > 0 && ! $this->has_head( $row, $driver ) ) {
-				throw ActionError::validation( __( 'Send the first part of the file first.', 'cliezoo' ) );
+			// Parts come in order (every app sends them so): the start says
+			// what the file is, and each part is read together with the end
+			// of the one before, so nothing hides across the boundary.
+			if ( $part > 0 && ! $this->has_part( $row, $driver, $part - 1 ) ) {
+				throw ActionError::validation( __( 'Send the parts of the file in order, starting with the first.', 'cliezoo' ) );
 			}
 			try {
 				// Checked before it is written, never after.
-				FileValidator::check_chunk( $body, (string) $row['extension'], 0 === $part );
+				$before = ( $part > 0 && $driver instanceof LocalDriver ) ? $driver->part_tail( $this->session( $row ), $part - 1, 1024 ) : '';
+				FileValidator::check_chunk( $body, (string) $row['extension'], 0 === $part, $before );
+				if ( $document ) {
+					// The whole document, opened in memory: every name in it
+					// and every entry, decompressed. Only a clean one is written.
+					FileValidator::check_document( $body, (string) $row['extension'] );
+				}
 			} catch ( ActionError $refused ) {
 				$this->abandon( $row, $driver );
 				throw $refused;
@@ -328,19 +361,48 @@ final class Uploads {
 	}
 
 	/**
-	 * Whether an upload's first part has been checked and stored.
+	 * Whether a part of an upload has been checked and stored.
 	 *
 	 * @param array<string, mixed> $row    File row.
 	 * @param StorageDriver        $driver Driver.
+	 * @param int                  $part   Part number.
 	 * @return bool
 	 */
-	private function has_head( array $row, StorageDriver $driver ): bool {
-		if ( get_transient( self::head_key( $row ) ) ) {
-			return true;
+	private function has_part( array $row, StorageDriver $driver, int $part ): bool {
+		if ( $driver instanceof LocalDriver || $driver instanceof StagedDriver ) {
+			return in_array( $part, $driver->received_parts( $this->session( $row ) ), true );
 		}
-		// Resuming after the transient went: the part itself is the proof.
-		return ( $driver instanceof LocalDriver || $driver instanceof StagedDriver )
-			&& in_array( 0, $driver->received_parts( $this->session( $row ) ), true );
+		// Storage that does not say which parts it has: at least the start
+		// must have been checked.
+		return (bool) get_transient( self::head_key( $row ) );
+	}
+
+	/**
+	 * The largest Word, Excel, OpenDocument… file taken, in bytes.
+	 *
+	 * Such a file is held in memory whole while it is checked, so it is
+	 * kept within what the server allows a request to carry and well
+	 * within PHP's memory: 25 MB, or less where the server allows less.
+	 *
+	 * @return int
+	 */
+	public static function document_limit(): int {
+		$limit = 25 * 1048576;
+		$post  = wp_convert_hr_to_bytes( (string) ini_get( 'post_max_size' ) );
+		if ( $post > 0 ) {
+			$limit = min( $limit, $post );
+		}
+		$memory = wp_convert_hr_to_bytes( (string) ini_get( 'memory_limit' ) );
+		if ( $memory > 0 ) {
+			$limit = min( $limit, (int) floor( $memory / 5 ) );
+		}
+		/**
+		 * The largest ZIP-based document (docx, xlsx, pptx…) taken, in bytes.
+		 * It is held in memory whole while checked; keep it modest.
+		 *
+		 * @param int $limit Bytes.
+		 */
+		return max( 1048576, (int) apply_filters( 'cliezoo_document_upload_limit', $limit ) );
 	}
 
 	/**
