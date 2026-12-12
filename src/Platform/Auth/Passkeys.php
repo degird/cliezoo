@@ -52,7 +52,12 @@ final class Passkeys {
 	 * @return \Cliezoo\Vendor\lbuchs\WebAuthn\WebAuthn
 	 */
 	private function server(): \Cliezoo\Vendor\lbuchs\WebAuthn\WebAuthn {
-		$host = (string) wp_parse_url( home_url(), PHP_URL_HOST );
+		// On the portal's own domain the passkey belongs to that domain: a
+		// browser refuses a relying party that is not the page's own
+		// (F-0378). A passkey is kept for the domain it was made on.
+		$host = \Cliezoo\Core\App\PortalDomain::on_it()
+			? \Cliezoo\Core\App\PortalDomain::host()
+			: (string) wp_parse_url( home_url(), PHP_URL_HOST );
 		return new \Cliezoo\Vendor\lbuchs\WebAuthn\WebAuthn( (string) $this->plugin->settings()->get( 'workspace', 'name', get_bloginfo( 'name' ) ), $host, array( 'none', 'packed', 'fido-u2f', 'apple', 'android-key', 'android-safetynet', 'tpm' ), true );
 	}
 

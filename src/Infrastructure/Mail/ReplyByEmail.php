@@ -108,6 +108,12 @@ final class ReplyByEmail {
 		if ( ! is_array( $member ) || strtolower( (string) $member['email'] ) !== $message->from() ) {
 			return $this->refused( 'not-the-recipient' );
 		}
+		// The reply is written in the member's name, so a From line anybody
+		// can type is not enough: the receiving server must vouch for it, as
+		// Pro's intake asks too.
+		if ( ! Inbound::authenticated( $message ) ) {
+			return $this->refused( 'sender-not-verified' );
+		}
 		$type = (string) ( $notification['object_type'] ?? '' );
 		$id   = (int) ( $notification['object_id'] ?? 0 );
 		if ( '' === $type || $id <= 0 || ! $this->plugin->entities()->has( $type ) ) {

@@ -153,7 +153,8 @@ final class PortalDomain {
 			return $problems;
 		}
 		if ( '' === $host ) {
-			delete_option( self::OPTION );
+			// Kept, empty: a missing option is a query on every request.
+			update_option( self::OPTION, array(), true );
 			return array();
 		}
 		update_option(
@@ -183,7 +184,11 @@ final class PortalDomain {
 				'problem'  => __( 'There is no domain to check.', 'cliezoo' ),
 			);
 		}
-		$answer  = wp_remote_get(
+		// Through the guarded client: the host is typed, and a plain request
+		// to 10.0.0.5 or an internal name was a way to probe the network
+		// behind the site and read back what answered (G-0479, G-0378).
+		$answer  = \Cliezoo\Infrastructure\Http\SafeHttp::request(
+			'GET',
 			'https://' . $all['host'] . '/?' . self::CHECK . '=1',
 			array(
 				'timeout'     => self::TIMEOUT,

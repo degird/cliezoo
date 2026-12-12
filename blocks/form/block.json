@@ -1,0 +1,33 @@
+{
+	"$schema": "https://schemas.wp.org/trunk/block.json",
+	"apiVersion": 3,
+	"name": "cliezoo/form",
+	"title": "Cliezoo form",
+	"category": "widgets",
+	"icon": "feedback",
+	"description": "A Cliezoo form on this page. Answers arrive in Cliezoo and do whatever the form is set to do with them.",
+	"keywords": [ "form", "enquiry", "contact", "questionnaire", "cliezoo" ],
+	"textdomain": "cliezoo",
+	"attributes": {
+		"id": {
+			"type": "string",
+			"default": ""
+		},
+		"title": {
+			"type": "string",
+			"default": ""
+		},
+		"height": {
+			"type": "number",
+			"default": 520
+		}
+	},
+	"supports": {
+		"html": false,
+		"customClassName": true,
+		"spacing": {
+			"margin": true
+		}
+	},
+	"editorScript": "cliezoo-blocks"
+}

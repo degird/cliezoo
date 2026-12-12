@@ -19,6 +19,8 @@ interface ShareFile {
 	mime: string;
 	is_image: boolean;
 	url: string | null;
+	/** A picture to look at on the page, where there is one. */
+	preview?: string | null;
 }
 
 interface PublicCard {
@@ -251,6 +253,18 @@ function Contents( {
 				<p className="text-sm text-muted">
 					{ formatBytes( share.file.size ) }
 				</p>
+				{ share.file.preview && (
+					<img
+						src={ share.file.preview }
+						alt={ share.file.name }
+						className="mx-auto max-h-[60vh] max-w-full rounded-md border border-line"
+						onContextMenu={
+							share.file.url
+								? undefined
+								: ( event ) => event.preventDefault()
+						}
+					/>
+				) }
 				{ share.file.url ? (
 					<a className={ BUTTON } href={ share.file.url } download>
 						{ __( 'Download', 'cliezoo' ) }

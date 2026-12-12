@@ -17,7 +17,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /**
  * The NotificationChannelRegistry (Blueprint §19.1). Free ships "inapp" and
- * "email"; add-ons may register more channels.
+ * "email"; Pro registers push, Slack, Microsoft Teams, SMS and WhatsApp.
  * A channel is [label, deliver: fn( array $notification_row, array $member ): void].
  */
 final class ChannelRegistry {
@@ -25,7 +25,7 @@ final class ChannelRegistry {
 	/**
 	 * Channels.
 	 *
-	 * @var array<string, array{label: string, deliver: callable|null}>
+	 * @var array<string, array{label: string, deliver: callable|null, digest?: callable|null}>
 	 */
 	private array $channels = array();
 
@@ -55,16 +55,46 @@ final class ChannelRegistry {
 	/**
 	 * Adds a channel.
 	 *
-	 * @param string   $id      Channel id.
-	 * @param string   $label   Label.
-	 * @param callable $deliver Delivery callback.
+	 * @param string        $id      Channel id.
+	 * @param string        $label   Label.
+	 * @param callable      $deliver Delivery callback.
+	 * @param callable|null $digest  Sends several notices as one, given
+	 *                               (array $rows, array $member); a channel
+	 *                               with one can be put on a digest (D-0325).
 	 * @return void
 	 */
-	public function add( string $id, string $label, callable $deliver ): void {
+	public function add( string $id, string $label, callable $deliver, ?callable $digest = null ): void {
 		$this->channels[ $id ] = array(
 			'label'   => $label,
 			'deliver' => $deliver,
+			'digest'  => $digest,
 		);
+	}
+
+	/**
+	 * Digest callback of an external channel.
+	 *
+	 * @param string $id Channel.
+	 * @return callable|null
+	 */
+	public function digester( string $id ): ?callable {
+		return $this->channels[ $id ]['digest'] ?? null;
+	}
+
+	/**
+	 * The channels that can be put on a digest of their own: every one
+	 * with a digest callback. Email has its own setting.
+	 *
+	 * @return array<string, string> Id => label.
+	 */
+	public function digestible(): array {
+		$out = array();
+		foreach ( $this->channels as $id => $channel ) {
+			if ( ! empty( $channel['digest'] ) ) {
+				$out[ $id ] = $channel['label'];
+			}
+		}
+		return $out;
 	}
 
 	/**

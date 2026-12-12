@@ -157,12 +157,14 @@ export function RecentStrip( {
 		<nav aria-label={ label ?? __( 'Recently opened', 'cliezoo' ) }>
 			<ul className="flex gap-2 overflow-x-auto pb-1">
 				{ recents.data.map( ( recent ) => (
-					<li key={ recent.uid } className="shrink-0">
+					// The chips share the row, up to a point, rather than
+					// leaving its end empty; past it they scroll.
+					<li key={ recent.uid } className="min-w-52 max-w-80 flex-1">
 						<Link
 							{ ...linkOf(
 								recordPath( recent.type, recent.uid )
 							) }
-							className="flex w-52 items-center gap-2 rounded-lg border border-line bg-raised p-3 outline-none hover:border-accent focus-visible:ring-2 focus-visible:ring-accent"
+							className="flex w-full items-center gap-2 rounded-lg border border-line bg-raised p-3 outline-none hover:border-accent focus-visible:ring-2 focus-visible:ring-accent"
 						>
 							<TypeIcon
 								type={ recent.type }
@@ -210,21 +212,27 @@ export default function RecentItems() {
 			<table className="w-full text-sm">
 				<thead>
 					<tr className="text-xs text-muted">
-						<th scope="col" className="py-1 text-start font-normal">
+						<th
+							scope="col"
+							className="w-full py-1 text-start font-normal"
+						>
 							{ __( 'Name', 'cliezoo' ) }
 						</th>
-						<th scope="col" className="py-1 text-start font-normal">
+						<th
+							scope="col"
+							className="whitespace-nowrap py-1 pe-2 text-start font-normal"
+						>
 							{ __( 'Kind', 'cliezoo' ) }
 						</th>
 						<th
 							scope="col"
-							className="hidden py-1 text-start font-normal sm:table-cell"
+							className="hidden whitespace-nowrap py-1 pe-2 text-start font-normal sm:table-cell"
 						>
 							{ __( 'Visibility', 'cliezoo' ) }
 						</th>
 						<th
 							scope="col"
-							className="hidden py-1 text-end font-normal sm:table-cell"
+							className="hidden whitespace-nowrap py-1 text-end font-normal sm:table-cell"
 						>
 							{ __( 'Created', 'cliezoo' ) }
 						</th>
@@ -238,7 +246,9 @@ export default function RecentItems() {
 						const label = recent.label || recent.kind;
 						return (
 							<tr key={ `${ recent.type }:${ recent.uid }` }>
-								<td className="max-w-0 py-1.5 pe-2">
+								{ /* The name takes what the other columns leave, which keep
+									to one line; max-w-0 lets it truncate. */ }
+								<td className="w-full max-w-0 py-1.5 pe-2">
 									<span className="flex items-center gap-2">
 										<TypeIcon
 											type={ recent.type }
@@ -258,15 +268,15 @@ export default function RecentItems() {
 										) }
 									</span>
 								</td>
-								<td className="py-1.5 pe-2 text-muted">
+								<td className="whitespace-nowrap py-1.5 pe-2 text-muted">
 									{ recent.kind }
 								</td>
-								<td className="hidden py-1.5 pe-2 text-muted sm:table-cell">
+								<td className="hidden whitespace-nowrap py-1.5 pe-2 text-muted sm:table-cell">
 									{ recent.visibility
 										? visibilityLabel( recent.visibility )
 										: '—' }
 								</td>
-								<td className="hidden py-1.5 text-end tabular-nums text-muted sm:table-cell">
+								<td className="hidden whitespace-nowrap py-1.5 text-end tabular-nums text-muted sm:table-cell">
 									{ recent.created_at
 										? formatDate( recent.created_at )
 										: '—' }

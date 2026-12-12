@@ -199,6 +199,8 @@ final class AuthModule extends BaseModule {
 		add_filter( 'cliezoo_action_gate', array( $this, 'require_two_factor' ), 10, 4 );
 		add_filter( 'cliezoo_route_allowed', array( $this, 'route_two_factor' ), 10, 1 );
 		add_filter( 'auth_cookie_expiration', array( $this, 'session_length' ), 20, 3 );
+		// After WordPress has checked the password (core runs at 20 and 30).
+		add_filter( 'authenticate', static fn( $user, $username = '' ) => $plugin->get( AuthService::class )->wp_login_form( $user, (string) $username ), 99, 2 );
 		add_filter( 'cliezoo_email_templates', array( $this, 'email_templates' ) );
 		add_action( 'admin_init', array( $this, 'keep_clients_out_of_admin' ) );
 		add_filter( 'show_admin_bar', array( $this, 'hide_admin_bar_for_clients' ) );
@@ -423,6 +425,25 @@ final class AuthModule extends BaseModule {
 	}
 
 	/**
+	 * Whether a browser sent this from another site's page.
+	 *
+	 * @param \WP_REST_Request $request The request.
+	 * @return bool
+	 */
+	public static function cross_site( \WP_REST_Request $request ): bool {
+		$origin = (string) $request->get_header( 'origin' );
+		$from   = '' !== $origin && 'null' !== $origin ? strtolower( (string) wp_parse_url( $origin, PHP_URL_HOST ) ) : '';
+		if ( '' !== $from ) {
+			$host = isset( $_SERVER['HTTP_HOST'] ) ? strtolower( (string) wp_parse_url( 'http://' . sanitize_text_field( wp_unslash( (string) $_SERVER['HTTP_HOST'] ) ), PHP_URL_HOST ) ) : '';
+			$home = strtolower( (string) wp_parse_url( home_url(), PHP_URL_HOST ) );
+			// The studio's own portal domain is this site too.
+			$portal = strtolower( \Cliezoo\Core\App\PortalDomain::host() );
+			return $from !== $host && $from !== $home && $from !== $portal;
+		}
+		return 'cross-site' === strtolower( (string) $request->get_header( 'sec_fetch_site' ) );
+	}
+
+	/**
 	 * Public auth routes (token checks and rate limits inside).
 	 *
 	 * @param RouteRegistry $routes Routes.
@@ -433,6 +454,13 @@ final class AuthModule extends BaseModule {
 		$auth   = static fn(): AuthService => $plugin->get( AuthService::class );
 		$handle = static function ( callable $callback ): callable {
 			return static function ( \WP_REST_Request $request ) use ( $callback ) {
+				// These sign people in, so another site's page may not post
+				// to them: that would sign a visitor into somebody else's
+				// account (login CSRF). Requests without the browser's
+				// headers (apps, scripts) are not a browser being steered.
+				if ( self::cross_site( $request ) ) {
+					return new \WP_Error( 'cliezoo_cross_site', __( 'Please sign in from this site.', 'cliezoo' ), array( 'status' => 403 ) );
+				}
 				try {
 					return new \WP_REST_Response( array( 'data' => $callback( (array) $request->get_json_params() + (array) $request->get_body_params() ) ), 200 );
 				} catch ( ActionError $error ) {
@@ -443,7 +471,8 @@ final class AuthModule extends BaseModule {
 		$public = array(
 			'/auth/login'                  => static fn( array $in ) => $auth()->login( (string) ( $in['login'] ?? '' ), (string) ( $in['password'] ?? '' ), ! empty( $in['remember'] ) ),
 			'/auth/2fa'                    => static fn( array $in ) => $auth()->complete_two_factor( (string) ( $in['challenge'] ?? '' ), (string) ( $in['code'] ?? '' ), (string) ( $in['recovery_code'] ?? '' ) ),
-			'/auth/password-reset'       => static fn( array $in ) => $auth()->send_reset( (string) ( $in['email'] ?? '' ) ),
+			'/auth/verify-email/confirm'   => static fn( array $in ) => array( 'verified' => $auth()->verify_email( (string) ( $in['token'] ?? '' ) ) ),
+			'/auth/password-reset'         => static fn( array $in ) => $auth()->send_reset( (string) ( $in['email'] ?? '' ) ),
 			'/auth/password-reset/confirm' => static fn( array $in ) => $auth()->confirm_reset( (string) ( $in['token'] ?? '' ), (string) ( $in['password'] ?? '' ) ),
 			'/auth/passkey/login-options'  => static fn( array $in ) => $plugin->get( Passkeys::class )->login_options( (string) ( $in['login'] ?? '' ) ),
 			'/auth/passkey/login'          => static fn( array $in ) => $plugin->get( Passkeys::class )->login( $in ),
@@ -458,22 +487,19 @@ final class AuthModule extends BaseModule {
 				)
 			);
 		}
-		// The link in the "confirm your new email address" email. It is a
-		// GET because it is opened from an email; what it does is only to
-		// confirm what the link itself proves (that this mailbox got it),
-		// so a mail scanner that opens it early does no harm.
+		// Where links in emails sent before the Continue page lead. Opening
+		// one spends nothing: it goes to the page whose button does, so a
+		// mail scanner cannot use the link up (G-0283).
 		$routes->add(
 			'/auth/verify-email',
 			array(
 				'methods'             => 'GET',
-				'callback'            => static function ( \WP_REST_Request $request ) use ( $auth ) {
-					$verified = $auth()->verify_email( (string) $request->get_param( 'token' ) );
-					$base     = (string) apply_filters( 'cliezoo_app_url', home_url( '/dash/' ) );
+				'callback'            => static function ( \WP_REST_Request $request ) {
 					$response = new \WP_REST_Response( null, 302 );
-					$response->header( 'Location', add_query_arg( 'email_verified', $verified ? '1' : '0', $base ) );
+					$response->header( 'Location', AuthService::verify_page( (string) $request->get_param( 'token' ), false ) );
 					return $response;
 				},
-				'permission_callback' => '__return_true', // Public endpoint: the token is the proof.
+				'permission_callback' => '__return_true', // Public endpoint: it only redirects.
 			)
 		);
 	}
@@ -557,8 +583,13 @@ final class AuthModule extends BaseModule {
 				->rest( 'POST', '/auth/passkeys/delete' )
 				->with( array( 'destructive' => true ) ),
 		);
-		$keys     = static fn(): ApiKeys => $plugin->get( ApiKeys::class );
-		$staff    = static fn( Actor $a ): bool => $a->member_id > 0 && $a->is_staff();
+		foreach ( $ops as $op ) {
+			if ( in_array( $op->name(), array( 'auth.2fa_setup', 'auth.2fa_enable', 'auth.2fa_disable', 'auth.recovery_codes', 'auth.2fa_reset', 'auth.change_password', 'sessions.revoke', 'sessions.revoke_others', 'passkeys.register_options', 'passkeys.register', 'passkeys.delete' ), true ) ) {
+				$op->with( array( 'signed_in' => true ) );
+			}
+		}
+		$keys  = static fn(): ApiKeys => $plugin->get( ApiKeys::class );
+		$staff = static fn( Actor $a ): bool => $a->member_id > 0 && $a->is_staff();
 		$registry->add(
 			Op::make( 'api_keys.list', __( 'My API keys', 'cliezoo' ) )
 				->describe( __( 'The keys you use the Cliezoo API with, when each was last used and from where. Their secrets are never shown again.', 'cliezoo' ) )

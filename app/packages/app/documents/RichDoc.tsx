@@ -59,7 +59,7 @@ function run( node: RichNode ): ReactNode {
 						href={ href }
 						rel="noopener noreferrer"
 						target="_blank"
-						className="text-accent underline"
+						className="text-accent-fg underline"
 					>
 						{ out }
 					</a>

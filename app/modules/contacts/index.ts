@@ -46,6 +46,20 @@ export function registerContacts(): void {
 	registerRecordLink( 'contacts', ( uid ) => `/contacts/${ uid }` );
 
 	registerRecordTabs( [
+		// Its timeline, by day (B-0276).
+		{
+			id: 'contacts.activity',
+			type: 'contacts',
+			label: __( 'Activity', 'cliezoo' ),
+			order: 50,
+			module: 'contacts',
+			component: lazy(
+				() =>
+					import(
+						/* webpackChunkName: "activity" */ '../../packages/app/activity/RecordActivityTab'
+					)
+			),
+		},
 		{
 			id: 'clients.contacts',
 			type: 'clients',

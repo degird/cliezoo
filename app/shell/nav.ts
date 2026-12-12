@@ -24,7 +24,7 @@ export const GROUP_ORDER: NavGroup[] = [
 
 export function groupLabel( group: NavGroup ): string {
 	const labels: Record< NavGroup, string > = {
-		personal: '',
+		personal: __( 'Overview', 'cliezoo' ),
 		overview: __( 'Overview', 'cliezoo' ),
 		sales: __( 'Sales', 'cliezoo' ),
 		work: __( 'Work', 'cliezoo' ),

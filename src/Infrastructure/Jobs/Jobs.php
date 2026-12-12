@@ -317,7 +317,7 @@ final class Jobs {
 		 *
 		 * @param string[] $jobs Job names.
 		 */
-		$outbound = (array) apply_filters( 'cliezoo_outbound_jobs', array( 'send_email', 'send_digest', 'webhook', 'automation', 'ai_run', 'gateway', 'recurring_invoice' ) );
+		$outbound = (array) apply_filters( 'cliezoo_outbound_jobs', array( 'send_email', 'send_digest', 'webhook', 'automation', 'ai_run', 'gateway', 'recurring_invoice', 'email_personal', 'document_send', 'storage_delete' ) );
 		return in_array( $job, $outbound, true );
 	}
 

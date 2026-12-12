@@ -30,6 +30,28 @@ export function safeHref( href: unknown ): string | undefined {
 }
 
 /**
+ * An app path, possibly with a query ("/tasks?task=…"), as a link.
+ *
+ * The server writes record paths below the app base without a leading
+ * slash ("invoices/01ABC", "files?file=01ABC"). The router would read that
+ * relative to the screen it is opened from (/inbox/invoices/01ABC), so it
+ * is anchored at the app root here.
+ *
+ * @param path The path.
+ */
+export function linkOf( path: string ): {
+	to: string;
+	search?: Record< string, string >;
+} {
+	const [ rest, query ] = path.split( '?' );
+	const to = '/' + rest.replace( /^\/+/, '' );
+	if ( ! query ) {
+		return { to };
+	}
+	return { to, search: Object.fromEntries( new URLSearchParams( query ) ) };
+}
+
+/**
  * An address a picture or a frame may be loaded from, or undefined.
  *
  * `mailto:` and `tel:` make no sense in a `src`, so this is narrower.

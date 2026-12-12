@@ -19,15 +19,15 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Handles: `cliezoo-data` (API client, query cache, stores → `window.cliezoo.data`),
  * `cliezoo-ui` (design system → `window.cliezoo.ui`), `cliezoo-app` (shell, routes,
  * extension registry → `window.cliezoo.app`) and `cliezoo-public` (the small
- * bundle for token pages). Add-ons declare these handles as dependencies
- * and never ship their own React.
+ * bundle for token pages). Cliezoo Pro declares these handles as dependencies
+ * and never ships its own React (Blueprint §11.1, §11.4).
  */
 final class Assets {
 
 	/**
 	 * Entries in dependency order.
 	 */
-	public const ENTRIES = array( 'data', 'ui', 'app', 'public' );
+	public const ENTRIES = array( 'data', 'ui', 'app', 'public', 'embed', 'blocks' );
 
 	/**
 	 * Registered already.
@@ -79,9 +79,9 @@ final class Assets {
 			$asset  = (array) require CLIEZOO_PATH . 'build/' . $entry . '.asset.php';
 			$handle = 'cliezoo-' . $entry;
 			$deps   = array_values( (array) ( $asset['dependencies'] ?? array() ) );
-			// React Aria reads its own locale data; the app gets it
-			// through the ui bundle, the public pages through their own.
-			if ( '' !== $aria && in_array( $entry, array( 'ui', 'public' ), true ) ) {
+			// React Aria reads its own locale data, through the ui bundle.
+			// The public pages carry no React Aria, so they do not download it.
+			if ( '' !== $aria && 'ui' === $entry ) {
 				$deps[] = 'cliezoo-aria-locale';
 			}
 			wp_register_script(
@@ -95,10 +95,37 @@ final class Assets {
 				)
 			);
 			wp_set_script_translations( $handle, 'cliezoo', CLIEZOO_PATH . 'languages' );
-			self::chunk_translations( $entry, $handle );
 			if ( is_readable( CLIEZOO_PATH . 'build/' . $entry . '.css' ) ) {
 				wp_register_style( $handle, CLIEZOO_URL . 'build/' . $entry . '.css', 'app' === $entry ? array( 'cliezoo-ui' ) : array(), (string) ( $asset['version'] ?? CLIEZOO_VERSION ) );
 				wp_style_add_data( $handle, 'rtl', 'replace' );
+			}
+		}
+	}
+
+	/**
+	 * Whether translate_chunks() ran.
+	 *
+	 * @var bool
+	 */
+	private static bool $chunks_translated = false;
+
+	/**
+	 * Gives each registered bundle its chunks' translations.
+	 *
+	 * Only a page that runs the bundles asks for this (the shell): reading
+	 * every chunk's JSON is the costly part of registering them, and the
+	 * editor or a page with an embed on it has no use for it.
+	 *
+	 * @return void
+	 */
+	public static function translate_chunks(): void {
+		if ( self::$chunks_translated ) {
+			return;
+		}
+		self::$chunks_translated = true;
+		foreach ( self::ENTRIES as $entry ) {
+			if ( wp_script_is( 'cliezoo-' . $entry, 'registered' ) ) {
+				self::chunk_translations( $entry, 'cliezoo-' . $entry );
 			}
 		}
 	}
@@ -143,6 +170,19 @@ final class Assets {
 	}
 
 	/**
+	 * The workspace's favicon, or '' when it has none.
+	 *
+	 * @return string
+	 */
+	public static function favicon(): string {
+		$settings = cliezoo()->settings();
+		if ( ! in_array( 'branding', $settings->modules(), true ) ) {
+			return '';
+		}
+		return trim( (string) $settings->get( 'branding', 'favicon', '' ) );
+	}
+
+	/**
 	 * Makes the app installable: the web manifest and a service worker that
 	 * caches the build files and nothing else.
 	 *
@@ -156,6 +196,13 @@ final class Assets {
 					'<link rel="manifest" href="%s">' . "\n",
 					esc_url( AppRouter::app_url( 'manifest.webmanifest' ) )
 				);
+				// The workspace's favicon in the tab, in place of the site's
+				// icon: it was saved and fed only the manifest (F-0344).
+				$favicon = self::favicon();
+				if ( '' !== $favicon ) {
+					remove_action( 'wp_head', 'wp_site_icon', 99 );
+					printf( '<link rel="icon" href="%s">' . "\n", esc_url( $favicon ) );
+				}
 			},
 			5
 		);
@@ -176,6 +223,7 @@ final class Assets {
 	 */
 	public static function enqueue_shell( string $context, string $path ): void {
 		self::register();
+		self::translate_chunks();
 		$handle = 'app' === $context ? 'cliezoo-app' : 'cliezoo-public';
 		$boot   = ( new Boot( cliezoo() ) )->data( $context, $path );
 

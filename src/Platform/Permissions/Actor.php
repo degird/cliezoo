@@ -55,7 +55,7 @@ final class Actor {
 	public int $active_client_id;
 
 	/**
-	 * Team ids (teams, from add-ons).
+	 * Team ids (Pro teams).
 	 *
 	 * @var int[]
 	 */
@@ -170,7 +170,7 @@ final class Actor {
 	 * @return bool
 	 */
 	public function is_staff(): bool {
-		// Custom roles (from add-ons) are staff roles too, so anything that is not a client role counts.
+		// Custom roles (Pro) are staff roles too, so anything that is not a client role counts.
 		return $this->system || ( $this->member_id > 0 && ! $this->is_client() && isset( Roles::matrices()[ $this->role ] ) );
 	}
 
@@ -231,6 +231,34 @@ final class Actor {
 	 */
 	public function sees_finance(): bool {
 		return $this->system || $this->allows( 'finance_see_rates' );
+	}
+
+	/**
+	 * Whether this person is shown a field of a record, and may write it.
+	 * Hidden fields are nobody's; money fields need finance access; and an
+	 * extension (Pro's per-role privacy) may hide more, never less.
+	 *
+	 * @param \Cliezoo\Core\Data\Entity $entity The record's kind.
+	 * @param string                    $column The column.
+	 * @param \Cliezoo\Core\Data\Field  $field  Its field.
+	 * @return bool
+	 */
+	public function sees_field( \Cliezoo\Core\Data\Entity $entity, string $column, \Cliezoo\Core\Data\Field $field ): bool {
+		if ( $field->hidden || ( $field->finance && ! $this->sees_finance() ) ) {
+			return false;
+		}
+		if ( $this->system || ! $field->finance ) {
+			return true;
+		}
+		/**
+		 * Filters whether a person is shown a money field. Only narrows.
+		 *
+		 * @param bool                      $sees   Whether they are.
+		 * @param Actor                     $actor  Who.
+		 * @param \Cliezoo\Core\Data\Entity $entity The record's kind.
+		 * @param string                    $column The column.
+		 */
+		return (bool) apply_filters( 'cliezoo_actor_sees_field', true, $this, $entity, $column );
 	}
 
 	/**

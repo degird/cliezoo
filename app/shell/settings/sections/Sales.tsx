@@ -1,5 +1,5 @@
 /**
- * Settings → Sales: how a lead is judged, and when one has gone quiet.
+ * Settings → Sales: how a lead is judged, and when a deal has gone quiet.
  *
  * The score is the reason this screen has to exist. A lead's score is shown
  * everywhere and asked for nowhere: it was worked out from weights written
@@ -65,6 +65,7 @@ const WEIGHTS = (): Array< { id: string; label: string; help: string } > => [
 
 export default function Sales() {
 	const s = useSettings( 'leads' );
+	const deals = useSettings( 'deals' );
 	const v = s.values;
 	const weights = ( v.score_weights ?? {} ) as Record< string, number >;
 	const sources = ( v.strong_sources ?? [] ) as string[];
@@ -74,7 +75,7 @@ export default function Sales() {
 
 	return (
 		<>
-			<SettingsForm state={ s }>
+			<SettingsForm state={ s } also={ [ deals ] }>
 				<Fieldset
 					title={ __( 'New leads', 'cliezoo' ) }
 					description={ __(
@@ -93,23 +94,26 @@ export default function Sales() {
 							s.set( 'default_status', x )
 						}
 					/>
-					<Switch
-						isSelected={ !! v.refuse_duplicates }
-						onChange={ ( x: boolean ) =>
-							s.set( 'refuse_duplicates', x )
-						}
-					>
-						{ __(
-							'Refuse a second lead from an address you already have',
-							'cliezoo'
-						) }
-					</Switch>
-					<p className="-mt-2 text-sm text-muted">
-						{ __(
-							'Two rows for one conversation is how somebody gets chased twice by two people. Turned off, the second one is written down with a warning instead.',
-							'cliezoo'
-						) }
-					</p>
+					{ /* One cell: in a two-column card the hint stays under its switch. */ }
+					<div className="space-y-2">
+						<Switch
+							isSelected={ !! v.refuse_duplicates }
+							onChange={ ( x: boolean ) =>
+								s.set( 'refuse_duplicates', x )
+							}
+						>
+							{ __(
+								'Refuse a second lead from an address you already have',
+								'cliezoo'
+							) }
+						</Switch>
+						<p className="text-sm text-muted">
+							{ __(
+								'Two rows for one conversation is how somebody gets chased twice by two people. Turned off, the second one is written down with a warning instead.',
+								'cliezoo'
+							) }
+						</p>
+					</div>
 					<TextField
 						label={ __( 'Gone quiet after', 'cliezoo' ) }
 						type="number"
@@ -171,6 +175,48 @@ export default function Sales() {
 					/>
 				</Fieldset>
 
+				<Fieldset
+					title={ __( 'Deals', 'cliezoo' ) }
+					description={ __(
+						'A pipeline is only useful if it tells you what has stopped moving.',
+						'cliezoo'
+					) }
+				>
+					<TextField
+						label={ __( 'Stale after', 'cliezoo' ) }
+						type="number"
+						description={ __(
+							'Days in one stage before a deal is named as stale on the board. Each stage can be given its own patience; this is the one to fall back on.',
+							'cliezoo'
+						) }
+						value={ String(
+							( deals.values.stale_after_days as number ) ?? 0
+						) }
+						onChange={ ( x: string ) =>
+							deals.set( 'stale_after_days', Number( x ) || 0 )
+						}
+					/>
+					{ /* One cell: in a two-column card the hint stays under its switch. */ }
+					<div className="space-y-2">
+						<Switch
+							isSelected={ !! deals.values.offer_project }
+							onChange={ ( x: boolean ) =>
+								deals.set( 'offer_project', x )
+							}
+						>
+							{ __(
+								'Offer to start a project when a deal is won',
+								'cliezoo'
+							) }
+						</Switch>
+						<p className="text-sm text-muted">
+							{ __(
+								'Offered rather than done: a won deal is not always work that starts now, and a project nobody asked for is a project somebody has to tidy up.',
+								'cliezoo'
+							) }
+						</p>
+					</div>
+				</Fieldset>
 			</SettingsForm>
 			<LeadIntakePanel />
 		</>

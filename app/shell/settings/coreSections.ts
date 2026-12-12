@@ -1,18 +1,25 @@
 /**
  * Core Settings sections, registered when Settings first opens (keeps the
- * start-up bundle small). Add-ons register theirs at start-up.
+ * start-up bundle small). Pro and add-ons register theirs at start-up.
  */
 import { __ } from '@wordpress/i18n';
 import {
 	BellRing,
 	Blocks,
+	Bot,
 	Boxes,
+	Code2,
+	DatabaseBackup,
 	FileCode2,
+	FileSignature,
+	FileText,
 	FolderTree,
 	Hash,
 	Mail,
 	MailOpen,
 	MailCheck,
+	Plug,
+	Workflow,
 	ListOrdered,
 	Building2,
 	Globe,
@@ -21,13 +28,17 @@ import {
 	ScrollText,
 	Server,
 	ShieldCheck,
+	Sparkles,
 	Stethoscope,
+	Receipt,
+	CreditCard,
+	Timer,
 	Stamp,
 	Target,
 	Users,
 } from 'lucide-react';
 import type { Boot } from '@cliezoo/data';
-import { registerSettingsSection } from '../../packages/app/registry';
+import { registerSettingsSection, registry } from '../../packages/app/registry';
 
 let done = false;
 
@@ -37,6 +48,12 @@ export function registerCoreSettings(): void {
 	}
 	done = true;
 	const admin = ( boot: Boot ) => !! boot.user?.admin;
+	// Pro's badge for the slot (Pro not active), or an add-on's own screen
+	// filling it (it is).
+	const proHas = ( boot: Boot, slot: string ) =>
+		( !! boot.pro?.badges &&
+			boot.pro.manifest.some( ( item ) => item.slot === slot ) ) ||
+		!! registry.slots.get( slot )?.length;
 	const toggle = ( name: string ) => ( boot: Boot ) =>
 		!! boot.user &&
 		( boot.user.admin || !! boot.user.permissions.toggles[ name ] );
@@ -111,7 +128,7 @@ export function registerCoreSettings(): void {
 			id: 'numbering',
 			label: __( 'Numbering', 'cliezoo' ),
 			description: __(
-				'How client, lead and other record numbers look',
+				'How client, project and other record numbers look',
 				'cliezoo'
 			),
 			group: 'workspace',
@@ -127,7 +144,7 @@ export function registerCoreSettings(): void {
 			id: 'work',
 			label: __( 'Work', 'cliezoo' ),
 			description: __(
-				'The folders new clients start with',
+				'The folders new clients and projects start with',
 				'cliezoo'
 			),
 			group: 'work',
@@ -142,7 +159,7 @@ export function registerCoreSettings(): void {
 			id: 'sales',
 			label: __( 'Sales', 'cliezoo' ),
 			description: __(
-				'How a lead is judged, and when one has gone quiet',
+				'How a lead is judged, and when a deal has gone quiet',
 				'cliezoo'
 			),
 			group: 'work',
@@ -155,6 +172,54 @@ export function registerCoreSettings(): void {
 				boot.modules.includes( 'deals' ),
 			component: () =>
 				import( /* webpackChunkName: "settings" */ './sections/Sales' ),
+		},
+		{
+			id: 'forms',
+			label: __( 'Forms', 'cliezoo' ),
+			description: __(
+				'What happens to an answer, and keeping robots out',
+				'cliezoo'
+			),
+			group: 'work',
+			icon: FileText,
+			order: 3,
+			visible: ( boot ) => boot.modules.includes( 'forms' ),
+			component: () =>
+				import( /* webpackChunkName: "settings" */ './sections/Forms' ),
+		},
+		{
+			id: 'documents',
+			label: __( 'Documents', 'cliezoo' ),
+			description: __(
+				'What a new quote, proposal or contract starts as',
+				'cliezoo'
+			),
+			group: 'work',
+			icon: FileSignature,
+			order: 2,
+			visible: ( boot ) =>
+				toggle( 'create_quotes' )( boot ) &&
+				boot.modules.includes( 'documents' ),
+			component: () =>
+				import(
+					/* webpackChunkName: "settings" */ './sections/Documents'
+				),
+		},
+		{
+			id: 'invoicing',
+			label: __( 'Invoicing', 'cliezoo' ),
+			description: __(
+				'How an invoice looks, and what a new one starts with',
+				'cliezoo'
+			),
+			group: 'work',
+			icon: Receipt,
+			order: 2,
+			visible: toggle( 'create_invoices' ),
+			component: () =>
+				import(
+					/* webpackChunkName: "settings" */ './sections/Invoicing'
+				),
 		},
 		{
 			id: 'email-templates',
@@ -189,6 +254,37 @@ export function registerCoreSettings(): void {
 				),
 		},
 		{
+			id: 'time',
+			label: __( 'Time', 'cliezoo' ),
+			description: __(
+				'What an hour is worth when nothing nearer has said',
+				'cliezoo'
+			),
+			group: 'work',
+			icon: Timer,
+			order: 4,
+			visible: ( boot ) =>
+				admin( boot ) && boot.modules.includes( 'time' ),
+			component: () =>
+				import( /* webpackChunkName: "settings" */ './sections/Time' ),
+		},
+		{
+			id: 'payments',
+			label: __( 'Payments', 'cliezoo' ),
+			description: __(
+				'How you get paid: processors, and the ways that need none',
+				'cliezoo'
+			),
+			group: 'work',
+			icon: CreditCard,
+			order: 3,
+			visible: toggle( 'settings_payments' ),
+			component: () =>
+				import(
+					/* webpackChunkName: "settings" */ './sections/Payments'
+				),
+		},
+		{
 			id: 'templates',
 			label: __( 'Templates', 'cliezoo' ),
 			description: __(
@@ -202,6 +298,23 @@ export function registerCoreSettings(): void {
 			component: () =>
 				import(
 					/* webpackChunkName: "settings" */ './sections/Templates'
+				),
+		},
+		{
+			id: 'your-data',
+			label: __( 'Your data', 'cliezoo' ),
+			description: __(
+				'Take all of it with you, or empty the workspace',
+				'cliezoo'
+			),
+			group: 'workspace',
+			icon: DatabaseBackup,
+			order: 8,
+			visible: ( boot ) =>
+				admin( boot ) || toggle( 'data_export' )( boot ),
+			component: () =>
+				import(
+					/* webpackChunkName: "settings" */ './sections/DataTools'
 				),
 		},
 		{
@@ -246,6 +359,41 @@ export function registerCoreSettings(): void {
 				import(
 					/* webpackChunkName: "settings" */ './sections/RemindersRules'
 				),
+		},
+		{
+			id: 'agents',
+			label: __( 'External AI agents', 'cliezoo' ),
+			description: __(
+				'What something else may see, change and send on your behalf',
+				'cliezoo'
+			),
+			group: 'connect',
+			icon: Bot,
+			order: 2,
+			visible: ( boot ) =>
+				admin( boot ) && boot.modules.includes( 'mcp' ),
+			component: () =>
+				import(
+					/* webpackChunkName: "settings" */ './sections/Agents'
+				),
+		},
+		{
+			id: 'ai',
+			label: __( 'AI', 'cliezoo' ),
+			description: __(
+				'Providers, what AI may be used for, and what it has cost',
+				'cliezoo'
+			),
+			group: 'connect',
+			icon: Sparkles,
+			order: 1,
+			visible: ( boot ) =>
+				!! boot.user &&
+				( boot.user.admin ||
+					!! boot.user.permissions.toggles.ai_manage ) &&
+				boot.modules.includes( 'ai' ),
+			component: () =>
+				import( /* webpackChunkName: "settings" */ './sections/Ai' ),
 		},
 		{
 			id: 'team',
@@ -336,6 +484,42 @@ export function registerCoreSettings(): void {
 				),
 		},
 		{
+			id: 'integrations',
+			label: __( 'Integrations', 'cliezoo' ),
+			description: __(
+				'Other services Cliezoo can work with',
+				'cliezoo'
+			),
+			group: 'connect',
+			icon: Plug,
+			order: 1,
+			// Nothing to set in Free: shown only to show what Pro adds.
+			visible: ( boot ) =>
+				admin( boot ) && proHas( boot, 'settings.integrations' ),
+			component: () =>
+				import(
+					/* webpackChunkName: "settings" */ './sections/ProOnly'
+				),
+		},
+		{
+			id: 'developers',
+			label: __( 'Developers', 'cliezoo' ),
+			description: __(
+				'API keys, webhooks and the MCP server',
+				'cliezoo'
+			),
+			group: 'connect',
+			icon: Code2,
+			order: 2,
+			// Nothing to set in Free: shown only to show what Pro adds.
+			visible: ( boot ) =>
+				admin( boot ) && proHas( boot, 'settings.developers' ),
+			component: () =>
+				import(
+					/* webpackChunkName: "settings" */ './sections/ProOnly'
+				),
+		},
+		{
 			id: 'api',
 			label: __( 'API', 'cliezoo' ),
 			description: __(
@@ -352,5 +536,26 @@ export function registerCoreSettings(): void {
 					/* webpackChunkName: "settings" */ './sections/ApiDocs'
 				),
 		},
+		{
+			id: 'automation',
+			label: __( 'Automation', 'cliezoo' ),
+			description: __( 'Rules that do the routine work', 'cliezoo' ),
+			group: 'work',
+			icon: Workflow,
+			order: 20,
+			// Nothing to set in Free: shown only to show what Pro adds.
+			visible: ( boot ) =>
+				admin( boot ) && proHas( boot, 'settings.automation' ),
+			component: () =>
+				import(
+					/* webpackChunkName: "settings" */ './sections/ProOnly'
+				),
+		},
+		// Notifications and Data had a section each that said Free has
+		// nothing to set there. Free has both: the channel-by-event
+		// matrix, digests and quiet hours are on the account screen, and
+		// import, export and the privacy tools are in Advanced → Data.
+		// What Pro adds is said where the thing itself is, not in a
+		// settings entry that misdescribes the plugin somebody installed.
 	] );
 }

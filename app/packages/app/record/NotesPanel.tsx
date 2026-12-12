@@ -323,7 +323,7 @@ export function TodosPanel( { type, uid }: { type: string; uid: string } ) {
 			{ ! todos.isPending && ! todos.isError && ! rows.length && (
 				<RailEmpty>
 					{ __(
-						'Nothing to do here yet.',
+						'Nothing to do here. These are account to-dos, separate from project tasks.',
 						'cliezoo'
 					) }
 				</RailEmpty>

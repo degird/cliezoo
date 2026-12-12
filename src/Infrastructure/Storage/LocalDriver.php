@@ -178,7 +178,7 @@ final class LocalDriver implements StorageDriver {
 	 * @return array<string, mixed>
 	 */
 	public function create_upload_session( string $key, array $meta ): array {
-		$tmp = 'tmp/' . md5( $key );
+		$tmp = self::tmp_for( $key );
 		wp_mkdir_p( self::base() . '/' . $tmp );
 		return array(
 			'mode'       => 'proxy',
@@ -186,6 +186,32 @@ final class LocalDriver implements StorageDriver {
 			'key'        => $key,
 			'tmp'        => $tmp,
 		);
+	}
+
+	/**
+	 * A new, random object key: `{yyyy}/{mm}/{32 hex characters}`.
+	 *
+	 * 128 random bits from random_bytes(), unrelated to any record id, so a
+	 * stored file's name cannot be worked out from anything public (a
+	 * ULID made in the same millisecond would differ from the record's own
+	 * id by one).
+	 *
+	 * @return string
+	 */
+	public static function new_key(): string {
+		return gmdate( 'Y/m' ) . '/' . bin2hex( random_bytes( 16 ) );
+	}
+
+	/**
+	 * Where an upload's parts wait: a folder named with a keyed hash of the
+	 * object key (HMAC with the site's own secret salt), so it cannot be
+	 * derived from the key or anything else a visitor can see.
+	 *
+	 * @param string $key Object key.
+	 * @return string Path under the private folder, e.g. `tmp/3f9c…`.
+	 */
+	public static function tmp_for( string $key ): string {
+		return 'tmp/' . substr( hash_hmac( 'sha256', $key, wp_salt( 'auth' ) ), 0, 40 );
 	}
 
 	/**
@@ -209,7 +235,7 @@ final class LocalDriver implements StorageDriver {
 		if ( ! is_dir( $dir ) ) {
 			wp_mkdir_p( $dir );
 		}
-		file_put_contents( $dir . '/part-' . str_pad( (string) $part, 6, '0', STR_PAD_LEFT ), $data ); // Local file (self::local()).
+		file_put_contents( $dir . '/part-' . str_pad( (string) $part, 6, '0', STR_PAD_LEFT ), $data );
 	}
 
 	/**
@@ -231,13 +257,30 @@ final class LocalDriver implements StorageDriver {
 	}
 
 	/**
+	 * The first bytes of a part already stored, so the part before it can be
+	 * checked together with them when it arrives later (a resumed upload).
+	 *
+	 * @param array<string, mixed> $session Session.
+	 * @param int                  $part    Part number.
+	 * @param int                  $length  How many bytes.
+	 * @return string
+	 */
+	public function part_head( array $session, int $part, int $length ): string {
+		$file = self::local( self::base() . '/' . $session['tmp'] . '/part-' . str_pad( (string) $part, 6, '0', STR_PAD_LEFT ) );
+		if ( $length <= 0 || ! is_file( $file ) ) {
+			return '';
+		}
+		return (string) file_get_contents( $file, false, null, 0, $length );
+	}
+
+	/**
 	 * Parts received so far (for resuming).
 	 *
 	 * @param array<string, mixed> $session Session.
 	 * @return int[]
 	 */
 	public function received_parts( array $session ): array {
-		$dir   = self::base() . '/' . $session['tmp'];
+		$dir   = self::local( self::base() . '/' . $session['tmp'] );
 		$parts = array();
 		foreach ( (array) glob( $dir . '/part-*' ) as $file ) {
 			$parts[] = (int) substr( basename( (string) $file ), 5 );
@@ -271,7 +314,7 @@ final class LocalDriver implements StorageDriver {
 				wp_delete_file( $target );
 				throw new \RuntimeException( 'Part ' . $i . ' is missing.' );
 			}
-			$in = fopen( $chunk, 'rb' );
+			$in = fopen( self::local( $chunk ), 'rb' );
 			if ( false !== $in ) {
 				stream_copy_to_stream( $in, $out );
 				fclose( $in );

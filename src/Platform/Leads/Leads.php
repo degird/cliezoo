@@ -13,6 +13,8 @@ namespace Cliezoo\Platform\Leads;
 use Cliezoo\Core\Actions\ActionError;
 use Cliezoo\Core\Data\Entity;
 use Cliezoo\Core\Plugin;
+use Cliezoo\Platform\Activity\ActivityLog;
+use Cliezoo\Platform\CustomFields\CustomFields;
 use Cliezoo\Platform\Permissions\Actor;
 use Cliezoo\Platform\Permissions\Policy;
 
@@ -59,6 +61,10 @@ final class Leads {
 	 * say that instead. Nothing here is a guess about the person: it is
 	 * only what they have told the studio and how recently.
 	 *
+	 * AI scoring — reading the words, comparing against what was won
+	 * before — is Pro, and is a badge rather than a worse version of
+	 * itself here.
+	 *
 	 * @param array<string, mixed> $row The lead, as columns.
 	 * @return int 0–100.
 	 */
@@ -103,6 +109,14 @@ final class Leads {
 			}
 		}
 
+		/**
+		 * Filters a lead's score (Cliezoo Pro adds what its form scored).
+		 *
+		 * @param int   $score The score so far.
+		 * @param array $row   The lead.
+		 */
+		$score = (int) apply_filters( 'cliezoo_lead_score', $score, $row );
+
 		return max( 0, min( 100, $score ) );
 	}
 
@@ -132,9 +146,28 @@ final class Leads {
 		}
 		$domain = substr( $email, strpos( $email, '@' ) + 1 );
 		$leads  = $this->plugin->service( 'leads' );
+		$entity = $this->plugin->entities()->get( 'leads' );
 
-		foreach ( $leads->repository()->where( array(), 'id', self::MOST ) as $row ) {
-			$row   = (array) $row;
+		// Looked for by the address itself, not among the oldest 200 leads,
+		// and only leads the asker may open come back: every lead was
+		// returned whole, whoever asked (G-0535).
+		global $wpdb;
+		$table = $entity->table();
+		$rows  = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter
+			$wpdb->prepare(
+				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name from the entity registry.
+				"SELECT * FROM {$table} WHERE deleted_at IS NULL AND ( LOWER(email) = %s OR LOWER(email) LIKE %s ) ORDER BY id DESC LIMIT %d",
+				$email,
+				'%@' . $wpdb->esc_like( $domain ),
+				self::MOST
+			),
+			ARRAY_A
+		);
+		foreach ( $rows as $row ) {
+			$row = (array) $row;
+			if ( ! $this->plugin->policy()->can( $actor, Policy::VIEW, $entity, $row ) ) {
+				continue;
+			}
 			$their = strtolower( trim( (string) ( $row['email'] ?? '' ) ) );
 			if ( '' === $their || ( '' !== $skip && (string) $row['uid'] === $skip ) ) {
 				continue;
@@ -211,6 +244,21 @@ final class Leads {
 		if ( $fill ) {
 			$leads->update( $actor, $keep, $fill );
 		}
+		// What the folded lead became goes with it. Left behind on the lead
+		// going to the trash, the survivor read as never converted: the
+		// conversion dropped out of the reports, and converting it again
+		// made the same client twice. Readonly facts, so written to the row.
+		if ( empty( $winner['client_id'] ) && ! empty( $loser['client_id'] ) ) {
+			$leads->repository()->update(
+				(int) $winner['id'],
+				array(
+					'client_id'    => (int) $loser['client_id'],
+					'contact_id'   => ! empty( $loser['contact_id'] ) ? (int) $loser['contact_id'] : null,
+					'converted_at' => $loser['converted_at'] ?? gmdate( 'Y-m-d H:i:s' ),
+					'status'       => (string) ( $loser['status'] ?? 'won' ),
+				)
+			);
+		}
 		$leads->trash( $actor, $other );
 
 		return $leads->present( $actor, (array) $leads->repository()->find( (int) $winner['id'] ) );
@@ -254,18 +302,31 @@ final class Leads {
 			$called = trim( (string) ( $lead['name'] ?? '' ) );
 		}
 
+		// The custom fields the lead and the client share go in with the
+		// client, so one the client requires is answered from the lead
+		// rather than refusing the conversion.
+		$fields = $this->plugin->get( CustomFields::class );
+		$shared = array_intersect_key(
+			(array) ( $fields->values_for( $this->plugin->entities()->get( 'leads' ), array( (int) $lead['id'] ) )[ (int) $lead['id'] ] ?? array() ),
+			$fields->definitions( 'clients' )
+		);
+
 		$client = $this->plugin->service( 'clients' )->create_row(
 			$actor,
 			array_filter(
 				array(
-					'name'     => $called,
-					'email'    => (string) ( $lead['email'] ?? '' ),
-					'phone'    => (string) ( $lead['phone'] ?? '' ),
-					'website'  => (string) ( $lead['website'] ?? '' ),
-					'currency' => (string) ( $lead['currency'] ?? '' ),
-					'notes'    => (string) ( $lead['notes'] ?? '' ),
+					'custom'      => $shared,
+					'name'        => $called,
+					'email'       => (string) ( $lead['email'] ?? '' ),
+					'phone'       => (string) ( $lead['phone'] ?? '' ),
+					'website'     => (string) ( $lead['website'] ?? '' ),
+					'currency'    => (string) ( $lead['currency'] ?? '' ),
+					// The lead's notes, as what the client is about.
+					'description' => (string) ( $lead['notes'] ?? '' ),
+					// And whose it is, and how it was tagged (C-0158).
+					'owner'       => ! empty( $lead['owner_id'] ) ? (string) $this->member_uid( (int) $lead['owner_id'] ) : '',
 				),
-				static fn( $value ): bool => '' !== $value
+				static fn( $value ): bool => '' !== $value && array() !== $value
 			)
 		);
 
@@ -344,6 +405,8 @@ final class Leads {
 			throw $trouble;
 		}
 
+		$this->carry_over( $lead, $client );
+
 		// Written to the row rather than through the serializer, because
 		// what a lead became is readonly: it is a fact this method just
 		// established, not a field anybody may type. Last, once everything
@@ -415,8 +478,8 @@ final class Leads {
 				if ( 'ref' !== $field->type || 'leads' !== $field->ref ) {
 					continue;
 				}
-				$table = esc_sql( $entity->table() );
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared -- Table and column come from the entity definitions; both values are placeholders.
+				$table = $entity->table();
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column come from the entity definitions; both values are placeholders.
 				$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET {$column} = %d WHERE {$column} = %d", $to, $from ) );
 			}
 		}
@@ -441,8 +504,8 @@ final class Leads {
 				);
 				continue;
 			}
-			$table = esc_sql( $entity->table() );
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared -- The table comes from the entity definitions; every value is a placeholder.
+			$table = $entity->table();
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The table comes from the entity definitions; every value is a placeholder.
 			$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET object_id = %d WHERE object_type = %s AND object_id = %d", $to, 'leads', $from ) );
 		}
 	}
@@ -485,6 +548,28 @@ final class Leads {
 		 * @param Actor  $actor Who.
 		 */
 		do_action( 'cliezoo_lead_touched', $lead, $what, $said, $actor );
+
+		// On the lead's history as what it was: a call, an email, a meeting.
+		$kinds = array(
+			'call'    => __( 'Call', 'cliezoo' ),
+			'email'   => __( 'Email', 'cliezoo' ),
+			'meeting' => __( 'Meeting', 'cliezoo' ),
+			'note'    => __( 'Note', 'cliezoo' ),
+		);
+		$what  = isset( $kinds[ $what ] ) ? $what : 'note';
+		$said  = trim( sanitize_textarea_field( $said ) );
+		$this->plugin->get( ActivityLog::class )->record(
+			$this->plugin->entities()->get( 'leads' ),
+			$lead,
+			'touched',
+			$actor,
+			array(
+				'kind' => $what,
+				'said' => $said,
+			),
+			false,
+			mb_substr( $kinds[ $what ] . ( '' !== $said ? ': ' . $said : '' ), 0, 255 )
+		);
 
 		return $leads->update(
 			$actor,
@@ -550,5 +635,44 @@ final class Leads {
 			);
 		}
 		return $out;
+	}
+
+	/**
+	 * What a lead was, kept on the client it became (C-0158, C-0071): its
+	 * tags, the custom fields both have, and its history, so the client's
+	 * timeline starts where the lead's did. A rating is the lead's own: a
+	 * client has none, and the lead it came from stays linked.
+	 *
+	 * @param array<string, mixed> $lead   The lead.
+	 * @param array<string, mixed> $client The client made from it.
+	 * @return void
+	 */
+	private function carry_over( array $lead, array $client ): void {
+		global $wpdb;
+		$clients = $this->plugin->service( 'clients' )->repository();
+		$tags    = json_decode( (string) ( $lead['tags'] ?? '' ), true );
+		if ( is_array( $tags ) && $tags ) {
+			$clients->update( (int) $client['id'], array( 'tags' => (string) wp_json_encode( array_values( $tags ) ) ) );
+		}
+		$fields = $this->plugin->get( CustomFields::class );
+		$theirs = $fields->values_for( $this->plugin->entities()->get( 'leads' ), array( (int) $lead['id'] ) )[ (int) $lead['id'] ] ?? array();
+		$mine   = $fields->definitions( 'clients' );
+		$custom = array_intersect_key( (array) $theirs, $mine );
+		if ( $custom ) {
+			try {
+				$this->plugin->service( 'clients' )->update( Actor::system(), (string) $client['uid'], array( 'custom' => $custom ) );
+			} catch ( ActionError $error ) {
+				unset( $error );
+			}
+		}
+		// Its history follows it: the client's feed is read by client.
+		$wpdb->update( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- One lead's own activity rows, moved to the client it became.
+			$this->plugin->entities()->get( 'activity' )->table(),
+			array( 'client_id' => (int) $client['id'] ),
+			array(
+				'object_type' => 'leads',
+				'object_id'   => (int) $lead['id'],
+			)
+		);
 	}
 }

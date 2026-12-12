@@ -60,6 +60,70 @@ final class PermissionsModule extends BaseModule {
 		$plugin->container()->set( AccessService::class, static fn(): AccessService => new AccessService( $plugin ) );
 		add_action( 'cliezoo_register_actions', array( $this, 'actions' ) );
 		add_filter( 'cliezoo_members_before_update', array( $this, 'guard_member_update' ), 10, 3 );
+		add_filter( 'cliezoo_record_before_save', array( $this, 'guard_access_change' ), 10, 5 );
+		add_action( 'cliezoo_record_updated', array( $this, 'access_changed' ), 10, 5 );
+	}
+
+	/**
+	 * Changing how a record is shared through an ordinary edit answers to
+	 * the same rule as the share dialog: only somebody who may share it, and
+	 * only in the app (sharing is never an API or agent operation).
+	 *
+	 * @param array<string, mixed>      $data  Columns about to be written.
+	 * @param \Cliezoo\Core\Data\Entity $entity The entity.
+	 * @param array<string, mixed>      $input  What was asked for.
+	 * @param array<string, mixed>|null $row    The record as it is (null on create).
+	 * @param Actor|null                $actor  Who asked.
+	 * @return array<string, mixed>
+	 * @throws ActionError When they may not.
+	 */
+	public function guard_access_change( $data, $entity, $input, $row = null, $actor = null ) {
+		unset( $input );
+		if ( ! is_array( $data ) || ! is_array( $row ) || ! $actor instanceof Actor || $actor->is_system() || ! $entity instanceof \Cliezoo\Core\Data\Entity || ! $entity->shareable ) {
+			return $data;
+		}
+		$changes = false;
+		foreach ( array( 'access', 'access_role' ) as $column ) {
+			if ( array_key_exists( $column, $data ) && array_key_exists( $column, $row ) && (string) $data[ $column ] !== (string) $row[ $column ] ) {
+				$changes = true;
+			}
+		}
+		if ( ! $changes ) {
+			return $data;
+		}
+		if ( ApiAccess::is_remote( $actor ) || ! $this->plugin->get( AccessService::class )->can_share( $actor, $entity, $row ) ) {
+			throw new ActionError( 'cliezoo_forbidden', __( 'Only somebody who may share this can change who sees it.', 'cliezoo' ), 403 );
+		}
+		return $data;
+	}
+
+	/**
+	 * A sharing change made through an ordinary edit is recorded, and passed
+	 * on to what the record holds, as the share dialog does.
+	 *
+	 * @param \Cliezoo\Core\Data\Entity $entity  The entity.
+	 * @param array<string, mixed>      $updated The record now.
+	 * @param array<string, mixed>      $old     The record before.
+	 * @param array<string, mixed>      $changes Column => [old, new].
+	 * @param Actor|null                $actor   Who changed it.
+	 * @return void
+	 */
+	public function access_changed( $entity, $updated, $old, $changes, $actor = null ): void {
+		unset( $old );
+		if ( ! $entity instanceof \Cliezoo\Core\Data\Entity || ! $entity->shareable || ! is_array( $changes ) || ! isset( $changes['access'] ) || ! is_array( $updated ) ) {
+			return;
+		}
+		do_action(
+			'cliezoo_audit',
+			'access_mode_changed',
+			array(
+				'object_type' => $entity->name,
+				'object_id'   => (int) ( $updated['id'] ?? 0 ),
+				'mode'        => (string) ( $updated['access'] ?? '' ),
+			)
+		);
+		/** This action is documented in src/Platform/Permissions/AccessService.php */
+		do_action( 'cliezoo_access_mode_changed', $entity, $updated, (string) ( $updated['access'] ?? '' ), $actor );
 	}
 
 	/**
@@ -83,7 +147,8 @@ final class PermissionsModule extends BaseModule {
 		}
 		// Roles and who may sign in are administered in the app only.
 		if ( ! $actor->is_system() && ApiAccess::is_remote( $actor ) ) {
-			throw ApiAccess::in_app_refusal();
+			$refusal = ApiAccess::in_app_refusal();
+			throw $refusal;
 		}
 		if ( isset( $data['role'] ) ) {
 			$valid = 'client' === $row['kind'] ? Roles::CLIENT_ROLES : Members::staff_roles();
@@ -93,6 +158,15 @@ final class PermissionsModule extends BaseModule {
 			if ( ( 'owner' === $data['role'] || 'owner' === $row['role'] ) && ! $actor->is_owner() ) {
 				throw ActionError::forbidden();
 			}
+			// Somebody who manages members without being an administrator
+			// (a custom role allowed it) gives no role stronger than their
+			// own, changes nobody stronger, and never changes their own.
+			if ( ! $actor->is_admin() && ( (int) $row['id'] === $actor->member_id || ! Roles::within( $actor, (string) $data['role'] ) ) ) {
+				throw ActionError::forbidden();
+			}
+		}
+		if ( ! $actor->is_admin() && ! Roles::within( $actor, (string) $row['role'] ) ) {
+			throw ActionError::forbidden();
 		}
 		if ( (int) $row['id'] === $actor->member_id && isset( $data['status'] ) && 'active' !== $data['status'] ) {
 			throw ActionError::conflict( __( 'You cannot deactivate yourself.', 'cliezoo' ) );
@@ -252,13 +326,8 @@ final class PermissionsModule extends BaseModule {
 				->allow( static fn( Actor $a ): bool => $a->is_staff() )
 				->run(
 					static function (): array {
-						// Roles for work this plugin does not do are not offered.
-						$hidden = array_merge( array( 'project_manager', 'finance', 'ai_agent' ), Roles::CLIENT_ROLES );
-						$out    = array();
+						$out = array();
 						foreach ( Roles::matrices() as $key => $matrix ) {
-							if ( in_array( $key, $hidden, true ) ) {
-								continue;
-							}
 							$out[] = array(
 								'key'     => $key,
 								'label'   => Roles::labels()[ $key ] ?? $key,
@@ -267,17 +336,21 @@ final class PermissionsModule extends BaseModule {
 								'matrix'  => $matrix,
 							);
 						}
+						foreach ( Roles::CLIENT_ROLES as $key ) {
+							if ( ! isset( Roles::matrices()[ $key ] ) ) {
+								$out[] = array(
+									'key'     => $key,
+									'label'   => Roles::labels()[ $key ],
+									'client'  => true,
+									'builtin' => true,
+									'matrix'  => null,
+								);
+							}
+						}
 						return array(
 							'roles'   => $out,
-							'areas'   => array( 'leads', 'clients', 'contacts', 'files' ),
-							'toggles' => array(
-								'resources' => array( 'create_folders', 'create_links', 'resources_admin' ),
-								'clients'   => array( 'clients_edit' ),
-								'settings'  => array( 'settings_general', 'settings_members', 'settings_custom_fields', 'settings_api' ),
-								'other'     => array( 'templates_manage' ),
-								'data'      => array( 'data_export', 'audit_view' ),
-								'email'     => array( 'email_templates' ),
-							),
+							'areas'   => Roles::AREAS,
+							'toggles' => Roles::TOGGLES,
 						);
 					}
 				)

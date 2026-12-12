@@ -16,6 +16,7 @@ export type AiCode =
 	| 'SAFETY'
 	| 'BAD_ANSWER'
 	| 'BUDGET'
+	| 'NETWORK'
 	| 'TRUNCATED'
 	| 'ABORTED'
 	| 'UNKNOWN';
@@ -63,6 +64,7 @@ export function aiFailure( error: unknown, aborted = false ): AiFailure {
 			'SAFETY',
 			'BAD_ANSWER',
 			'BUDGET',
+			'NETWORK',
 		];
 		code = known.includes( said as AiCode ) ? ( said as AiCode ) : code;
 	}

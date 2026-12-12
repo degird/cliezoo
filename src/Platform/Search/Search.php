@@ -131,7 +131,10 @@ final class Search {
 				'status'      => isset( $row['status'] ) ? mb_substr( (string) $row['status'], 0, 40 ) : null,
 				'archived'    => ! empty( $row['archived_at'] ) ? 1 : 0,
 				'created_at'  => $now,
-				'updated_at'  => $now,
+				// When the record changed, which before: and after: ask
+				// about; the time of indexing made both meaningless after a
+				// reindex (G-0375).
+				'updated_at'  => ! empty( $row['updated_at'] ) ? (string) $row['updated_at'] : $now,
 			)
 		);
 	}
@@ -206,8 +209,9 @@ final class Search {
 		if ( ! $this->plugin->entities()->has( 'comments' ) ) {
 			return;
 		}
-		$table = esc_sql( $this->plugin->entities()->get( 'comments' )->table() );
-		$rows  = (array) $wpdb->get_results( $wpdb->prepare( "SELECT body, internal, created_by FROM {$table} WHERE object_type = 'conversations' AND object_id = %d AND deleted_at IS NULL AND send_at IS NULL ORDER BY created_at DESC, id DESC LIMIT %d", $conversation_id, self::MESSAGES ), ARRAY_A );
+		$table = $this->plugin->entities()->get( 'comments' )->table();
+		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
+		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT body, internal, created_by FROM {$table} WHERE object_type = 'conversations' AND object_id = %d AND deleted_at IS NULL AND send_at IS NULL ORDER BY created_at DESC, id DESC LIMIT %d", $conversation_id, self::MESSAGES ), ARRAY_A );
 		foreach ( $rows as $message ) {
 			$text = trim( (string) preg_replace( '/\s+/', ' ', wp_strip_all_tags( str_replace( '<', ' <', (string) $message['body'] ) ) ) );
 			if ( ! empty( $message['internal'] ) ) {
@@ -274,7 +278,8 @@ final class Search {
 			return;
 		}
 		$entity = $this->plugin->entities()->get( $name );
-		$ids    = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( 'SELECT id FROM %i WHERE id > %d ORDER BY id LIMIT 200', $entity->table(), $after ) ) );
+		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
+		$ids = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$entity->table()} WHERE id > %d ORDER BY id LIMIT 200", $after ) ) );
 		foreach ( $this->plugin->service( $name )->repository()->find_many( $ids ) as $row ) {
 			$this->index( $entity, $row );
 		}
@@ -344,13 +349,19 @@ final class Search {
 			$where[] = 's.status = %s';
 			$args[]  = $ops['status'];
 		}
-		if ( isset( $ops['before'] ) && false !== strtotime( $ops['before'] ) ) {
+		// The studio's days, not UTC's: before:2026-03-01 is before that
+		// day's midnight where the studio is (G-0375).
+		// The date is read as a day where the studio is; turning it into a
+		// UTC moment first made it the day before west of Greenwich.
+		$before = isset( $ops['before'] ) ? $this->studio_day( (string) $ops['before'] ) : '';
+		if ( '' !== $before ) {
 			$where[] = 's.updated_at < %s';
-			$args[]  = gmdate( 'Y-m-d 00:00:00', (int) strtotime( $ops['before'] ) );
+			$args[]  = get_gmt_from_date( $before . ' 00:00:00' );
 		}
-		if ( isset( $ops['after'] ) && false !== strtotime( $ops['after'] ) ) {
+		$after = isset( $ops['after'] ) ? $this->studio_day( (string) $ops['after'] ) : '';
+		if ( '' !== $after ) {
 			$where[] = 's.updated_at > %s';
-			$args[]  = gmdate( 'Y-m-d 23:59:59', (int) strtotime( $ops['after'] ) );
+			$args[]  = get_gmt_from_date( $after . ' 23:59:59' );
 		}
 		if ( isset( $ops['client'] ) && $this->plugin->entities()->has( 'clients' ) ) {
 			$clients = $this->plugin->entities()->get( 'clients' )->table();
@@ -374,8 +385,8 @@ final class Search {
 		}
 		// Staff also match the text kept from clients: internal notes and
 		// custom fields clients are not shown. A client never does.
-		$staff      = ! $actor->is_client();
-		$candidates = array();
+		$staff   = ! $actor->is_client();
+		$results = array();
 		if ( mb_strlen( $text ) >= 3 ) {
 			$boolean = implode( ' ', array_map( static fn( string $w ): string => '+' . preg_replace( '/[+\-><()~*"@]/', '', $w ) . '*', array_filter( explode( ' ', $text ) ) ) );
 			$match   = 'MATCH (s.title, s.body, s.keywords) AGAINST (%s IN BOOLEAN MODE)';
@@ -384,39 +395,20 @@ final class Search {
 				$match = "({$match} + MATCH (s.staff_body) AGAINST (%s IN BOOLEAN MODE))";
 				$terms = array( $boolean, $boolean );
 			}
-			$sql        = "SELECT s.object_type, s.object_id FROM {$this->table()} s WHERE " . implode( ' AND ', array_merge( $where, array( "{$match} > 0" ) ) ) . " ORDER BY {$match} DESC, s.updated_at DESC LIMIT %d";
-			// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from the entity registry; every value is a placeholder passed to prepare().
-			$candidates = (array) $wpdb->get_results( $wpdb->prepare( $sql, array_merge( $args, $terms, $terms, array( $limit * 3 ) ) ), ARRAY_A );
+			$sql     = "SELECT s.object_type, s.object_id FROM {$this->table()} s WHERE " . implode( ' AND ', array_merge( $where, array( "{$match} > 0" ) ) ) . " ORDER BY {$match} DESC, s.updated_at DESC LIMIT %d OFFSET %d";
+			$results = $this->seen_by( $actor, $sql, array_merge( $args, $terms, $terms ), $limit );
 		}
-		if ( ! $candidates ) {
-			// LIKE fallback: short queries, stopwords, rows FULLTEXT has not seen yet, hosts without FULLTEXT.
+		// LIKE fallback: short queries, stopwords, rows FULLTEXT has not
+		// seen yet, hosts without FULLTEXT, and matches none of which this
+		// person may open.
+		if ( ! $results ) {
 			if ( '' !== $text ) {
 				$like    = '%' . $wpdb->esc_like( $text ) . '%';
 				$where[] = $staff ? '(s.title LIKE %s OR s.keywords LIKE %s OR s.body LIKE %s OR s.staff_body LIKE %s)' : '(s.title LIKE %s OR s.keywords LIKE %s OR s.body LIKE %s)';
 				$args    = array_merge( $args, array_fill( 0, $staff ? 4 : 3, $like ) );
 			}
-			$sql        = "SELECT s.object_type, s.object_id FROM {$this->table()} s WHERE " . implode( ' AND ', $where ) . ' ORDER BY s.updated_at DESC LIMIT %d';
-			// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from the entity registry; every value is a placeholder passed to prepare().
-			$candidates = (array) $wpdb->get_results( $wpdb->prepare( $sql, array_merge( $args, array( $limit * 3 ) ) ), ARRAY_A );
-		}
-
-		$by_type = array();
-		foreach ( $candidates as $candidate ) {
-			$by_type[ (string) $candidate['object_type'] ][] = (int) $candidate['object_id'];
-		}
-		$visible = array();
-		foreach ( $by_type as $name => $ids ) {
-			$visible[ $name ] = $this->visible( $actor, $name, $ids );
-		}
-		$results = array();
-		foreach ( $candidates as $candidate ) {
-			$item = $visible[ (string) $candidate['object_type'] ][ (int) $candidate['object_id'] ] ?? null;
-			if ( $item ) {
-				$results[] = $item;
-			}
-			if ( count( $results ) >= $limit ) {
-				break;
-			}
+			$sql     = "SELECT s.object_type, s.object_id FROM {$this->table()} s WHERE " . implode( ' AND ', $where ) . ' ORDER BY s.updated_at DESC LIMIT %d OFFSET %d';
+			$results = $this->seen_by( $actor, $sql, $args, $limit );
 		}
 		if ( '' !== trim( $q ) && ! $actor->is_guest() ) {
 			$this->remember( $actor, $q );
@@ -428,6 +420,48 @@ final class Search {
 				'operators' => $ops,
 			),
 		);
+	}
+
+	/**
+	 * The first results of a query this person may open, read a page of
+	 * candidates at a time. Cut at sixty candidates before the check, a
+	 * narrow scope got nothing while matches it may open sat further down
+	 * (G-0375). Ten pages at most, so a search stays a search.
+	 *
+	 * @param Actor             $actor Actor.
+	 * @param string            $sql   Ends in LIMIT %d OFFSET %d.
+	 * @param array<int, mixed> $args  Its other values.
+	 * @param int               $limit How many results.
+	 * @return array<int, array<string, mixed>>
+	 */
+	private function seen_by( Actor $actor, string $sql, array $args, int $limit ): array {
+		global $wpdb;
+		$page    = max( 1, $limit * 3 );
+		$results = array();
+		for ( $round = 0; $round < 10; $round++ ) {
+			$candidates = (array) $wpdb->get_results( $wpdb->prepare( $sql, array_merge( $args, array( $page, $round * $page ) ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Built by the caller from the index table and placeholders.
+			$by_type    = array();
+			foreach ( $candidates as $candidate ) {
+				$by_type[ (string) $candidate['object_type'] ][] = (int) $candidate['object_id'];
+			}
+			$visible = array();
+			foreach ( $by_type as $name => $ids ) {
+				$visible[ $name ] = $this->visible( $actor, $name, $ids );
+			}
+			foreach ( $candidates as $candidate ) {
+				$item = $visible[ (string) $candidate['object_type'] ][ (int) $candidate['object_id'] ] ?? null;
+				if ( $item ) {
+					$results[] = $item;
+				}
+				if ( count( $results ) >= $limit ) {
+					break;
+				}
+			}
+			if ( count( $results ) >= $limit || count( $candidates ) < $page ) {
+				break;
+			}
+		}
+		return $results;
 	}
 
 	/**
@@ -461,9 +495,9 @@ final class Search {
 			$args   = array_merge( $args, $scope[1] );
 		}
 		$archived = $entity->soft_delete ? 't.archived_at' : 'NULL';
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Table and column names come from the entity registry; every value is a placeholder passed to prepare().
-		$rows     = (array) $wpdb->get_results( $wpdb->prepare( "SELECT t.id, t.uid, {$title} AS label, {$number} AS number, {$archived} AS archived_at FROM {$entity->table()} t WHERE {$where}", $args ), ARRAY_A );
-		$out      = array();
+		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
+		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT t.id, t.uid, {$title} AS label, {$number} AS number, {$archived} AS archived_at FROM {$entity->table()} t WHERE {$where}", $args ), ARRAY_A );
+		$out  = array();
 		foreach ( $rows as $row ) {
 			$out[ (int) $row['id'] ] = array(
 				'type'       => $name,
@@ -503,8 +537,9 @@ final class Search {
 		if ( $actor->is_client() ) {
 			return array();
 		}
-		$members = esc_sql( $this->plugin->entities()->get( 'members' )->table() );
+		$members = $this->plugin->entities()->get( 'members' )->table();
 		$like    = '%' . $wpdb->esc_like( $who ) . '%';
+		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
 		return array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$members} WHERE name LIKE %s OR handle LIKE %s OR email LIKE %s ORDER BY id LIMIT 20", $like, $like, $like ) ) );
 	}
 
@@ -551,5 +586,20 @@ final class Search {
 	public function recent( Actor $actor ): array {
 		$recent = get_user_meta( $actor->user_id, '_cliezoo_recent_searches', true );
 		return is_array( $recent ) ? array_values( array_map( 'strval', $recent ) ) : array();
+	}
+
+	/**
+	 * A typed date as the studio's day (Y-m-d), or '' when it is not a date.
+	 *
+	 * @param string $typed What was typed after before: or after:.
+	 * @return string
+	 */
+	private function studio_day( string $typed ): string {
+		try {
+			return ( new \DateTimeImmutable( $typed, wp_timezone() ) )->format( 'Y-m-d' );
+		} catch ( \Exception $e ) {
+			unset( $e );
+			return '';
+		}
 	}
 }

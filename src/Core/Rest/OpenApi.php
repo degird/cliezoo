@@ -58,7 +58,7 @@ final class OpenApi {
 			$meta = $action->resolved_meta();
 			// The app's own administrative routes answer only to a signed-in
 			// browser, so they are no part of the API a key can use.
-			if ( ! $meta['rest'] || in_array( $action->name(), \Cliezoo\Platform\Auth\ApiAccess::IN_APP_ONLY, true ) ) {
+			if ( ! $meta['rest'] || ! empty( $meta['signed_in'] ) || \Cliezoo\Platform\Auth\ApiAccess::in_app_only( $action ) ) {
 				continue;
 			}
 			list( $method, $route ) = $meta['rest'];
@@ -109,6 +109,9 @@ final class OpenApi {
 				'title'       => __( 'Cliezoo API', 'cliezoo' ),
 				'version'     => CLIEZOO_VERSION,
 				'description' => __( 'Everything the app does, the same way the app does it. Sign in with a WordPress application password or a logged-in session with a REST nonce.', 'cliezoo' )
+					// Said where every integration starts reading: 2500 sent
+					// as a price is 25.00, and nothing said so (F-0047).
+					. "\n\n" . __( 'Money is in the currency’s minor units: 2500 in US dollars is $25.00, and 2500 in Japanese yen is ¥2,500. An amount is sent and read as { amount, currency }, or as the bare number in the record’s own currency.', 'cliezoo' )
 					. "\n\n" . self::limits_text( $limits['limit'], $limits['window'] ),
 			),
 			// The same numbers the server enforces, for tools to read.

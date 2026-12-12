@@ -30,7 +30,7 @@ final class Entity {
 	public string $name;
 
 	/**
-	 * Table group prefix, e.g. "cliezoo_".
+	 * Table group prefix: "cliezoo_" (Free) or "cliezoo_pro_" (Pro).
 	 *
 	 * @var string
 	 */

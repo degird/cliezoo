@@ -100,7 +100,7 @@ final class ListRollup {
 		// Only a field that sorts records into a few kinds, that the list
 		// may filter on anyway, and that says nothing this person may not
 		// read.
-		if ( ! $column || ! $field || $field->hidden || ! $field->filterable || ! in_array( $field->type, array( 'enum', 'bool' ), true ) || ( $field->finance && ! $actor->sees_finance() ) ) {
+		if ( ! $column || ! $field || $field->hidden || ! $field->filterable || ! in_array( $field->type, array( 'enum', 'bool' ), true ) || ! $actor->sees_field( $entity, $column, $field ) ) {
 			throw ActionError::validation( __( 'This list cannot be counted by that field.', 'cliezoo' ) );
 		}
 		$query = EntityAction::list_query( $in );
@@ -109,6 +109,7 @@ final class ListRollup {
 		}
 		/** This action is documented in src/Core/Data/EntityService.php */
 		do_action( 'cliezoo_' . $entity->name . '_list_query', $query, $actor );
+		\Cliezoo\Core\Data\EntityService::refuse_unseen( $entity, $query, $actor );
 		$counts = $plugin->service( $name )->repository()->rollup( $query, $plugin->policy()->scope( $actor, $entity ), $column );
 
 		// In the order the field gives its values, then anything else.

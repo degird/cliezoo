@@ -42,18 +42,25 @@ export function DuplicateWarning( {
 } ) {
 	const name = String( draft.name ?? '' ).trim();
 	const email = String( draft.email ?? '' ).trim();
-	const query = useSettled( `${ name }|${ email }` );
-	const [ typedName, typedEmail ] = query.split( '|' );
+	// The website as well: the server matches on its domain, and was never
+	// sent one (G-0325).
+	const website = String( draft.website ?? '' ).trim();
+	const query = useSettled( `${ name }|${ email }|${ website }` );
+	const [ typedName, typedEmail, typedSite = '' ] = query.split( '|' );
 
 	const matches = useQuery( {
 		queryKey: [ 'clients', 'duplicates', query, exclude ?? '' ],
-		enabled: typedName.length > 2 || typedEmail.length > 4,
+		enabled:
+			typedName.length > 2 ||
+			typedEmail.length > 4 ||
+			typedSite.length > 4,
 		staleTime: 30_000,
 		queryFn: async () =>
 			(
 				await api.get< { matches: Match[] } >( '/clients/duplicates', {
 					name: typedName,
 					email: typedEmail,
+					website: typedSite,
 					...( exclude ? { exclude } : {} ),
 				} )
 			).data.matches,

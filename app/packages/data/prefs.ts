@@ -82,6 +82,7 @@ export function usePreferences(): Preferences {
 			quick_access_open: true,
 			nav_hidden: [],
 			nav_order: [],
+			nav_groups_toggled: [],
 			reduce_motion: false,
 			tour_done: false,
 			recent_searches: [],

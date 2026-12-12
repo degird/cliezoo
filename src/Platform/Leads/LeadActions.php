@@ -146,6 +146,9 @@ final class LeadActions {
 				)
 				->rest( 'GET', '/leads/duplicates' )
 				->readonly()
+				// An agent asked to write a lead down can look first, as it
+				// can for a client (G-0535).
+				->with( array( 'mcp' => 'read' ) )
 		);
 
 		$registry->add(
@@ -208,9 +211,10 @@ final class LeadActions {
 				->input(
 					array(
 						'leads' => array(
-							'type'    => 'array',
-							'items'   => array( 'type' => 'string' ),
-							'default' => array(),
+							'type'     => 'array',
+							'items'    => array( 'type' => 'string' ),
+							'maxItems' => 200,
+							'default'  => array(),
 						),
 						'owner' => array(
 							'type'    => 'string',
@@ -225,13 +229,25 @@ final class LeadActions {
 						if ( ! $uids ) {
 							throw ActionError::validation( __( 'Tick at least one lead.', 'cliezoo' ) );
 						}
+						// Each lead on its own, as any change to ticked records
+						// is: one that cannot be changed is said, and does not
+						// leave the rest half done.
 						$service = $plugin->service( 'leads' );
-						$done    = 0;
-						foreach ( $uids as $uid ) {
-							$service->update( $actor, $uid, array( 'owner' => (string) ( $in['owner'] ?? '' ) ) );
-							++$done;
+						$done    = array();
+						$failed  = array();
+						foreach ( array_unique( $uids ) as $uid ) {
+							try {
+								$service->update( $actor, $uid, array( 'owner' => (string) ( $in['owner'] ?? '' ) ) );
+								$done[] = $uid;
+							} catch ( ActionError $error ) {
+								$failed[ $uid ] = $error->getMessage();
+							}
 						}
-						return array( 'assigned' => $done );
+						return array(
+							'assigned' => count( $done ),
+							'done'     => $done,
+							'failed'   => (object) $failed,
+						);
 					}
 				)
 				->rest( 'POST', '/leads/assign' )

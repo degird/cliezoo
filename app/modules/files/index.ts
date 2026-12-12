@@ -4,7 +4,7 @@
  */
 import { lazy } from 'react';
 import { __ } from '@wordpress/i18n';
-import { FolderOpen } from 'lucide-react';
+import { FolderOpen, Library } from 'lucide-react';
 import { can } from '@cliezoo/data';
 import {
 	registerCommand,
@@ -26,6 +26,14 @@ export function registerFiles(): void {
 			component: () =>
 				import( /* webpackChunkName: "files" */ './FilesScreen' ),
 		},
+		{
+			path: '/library',
+			audience: 'staff',
+			title: __( 'Library', 'cliezoo' ),
+			module: 'files',
+			component: () =>
+				import( /* webpackChunkName: "files" */ './LibraryScreen' ),
+		},
 	] );
 
 	registerNavItems( [
@@ -39,6 +47,16 @@ export function registerFiles(): void {
 			module: 'files',
 			audience: 'all',
 			mobile: true,
+		},
+		{
+			id: 'library',
+			label: __( 'Library', 'cliezoo' ),
+			to: '/library',
+			icon: Library,
+			group: 'documents',
+			order: 11,
+			module: 'files',
+			audience: 'staff',
 		},
 	] );
 

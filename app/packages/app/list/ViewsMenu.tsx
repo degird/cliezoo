@@ -4,7 +4,8 @@
  * default — the list opens on it — any can be starred onto the sidebar,
  * and any can be deleted.
  *
- * Views are personal; nothing here shares anything.
+ * Views shared with the team, and a default per role, are Cliezoo Pro
+ * (the `list.views` badge beside this menu); nothing here shares anything.
  */
 import { useState } from 'react';
 import { __, sprintf } from '@wordpress/i18n';

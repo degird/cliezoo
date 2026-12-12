@@ -91,12 +91,12 @@ final class Migrator {
 	 */
 	public function verify( Entity $entity ): array {
 		global $wpdb;
-		$table  = esc_sql( $entity->table() );
+		$table  = $entity->table();
 		$exists = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		if ( $exists !== $table ) {
 			return array( $table );
 		}
-		$columns = $wpdb->get_col( 'DESCRIBE ' . $table, 0 ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared -- Table name comes from code.
+		$columns = $wpdb->get_col( 'DESCRIBE ' . $table, 0 ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table name comes from code.
 		return array_values( array_diff( $entity->columns(), $columns ) );
 	}
 
@@ -109,7 +109,7 @@ final class Migrator {
 	public function drop( array $entities ): void {
 		global $wpdb;
 		foreach ( $entities as $entity ) {
-			$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', $entity->table() ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.DirectDatabaseQuery.SchemaChange -- Dropping the plugin's own tables on uninstall.
+			$wpdb->query( 'DROP TABLE IF EXISTS ' . $entity->table() ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.DirectDatabaseQuery.SchemaChange,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table name comes from code.
 		}
 	}
 

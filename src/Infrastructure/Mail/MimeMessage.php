@@ -62,6 +62,14 @@ final class MimeMessage {
 	public array $attachments = array();
 
 	/**
+	 * Each attachment's bytes, by its place in $attachments: for a handler
+	 * that keeps one (a receipt), never in what is logged.
+	 *
+	 * @var array<int, string>
+	 */
+	private array $bytes = array();
+
+	/**
 	 * Parts seen.
 	 *
 	 * @var int
@@ -90,6 +98,16 @@ final class MimeMessage {
 			$message->text = self::text_of( $message->html );
 		}
 		return $message;
+	}
+
+	/**
+	 * An attachment's bytes ('' when there is no such attachment).
+	 *
+	 * @param int $at Its place in the attachments.
+	 * @return string
+	 */
+	public function attachment_bytes( int $at ): string {
+		return $this->bytes[ $at ] ?? '';
 	}
 
 	/**
@@ -238,6 +256,7 @@ final class MimeMessage {
 				'type' => $mime,
 				'size' => strlen( $bytes ),
 			);
+			$this->bytes[]       = $bytes;
 			return;
 		}
 		$text = self::to_utf8( $bytes, (string) ( $params['charset'] ?? 'utf-8' ) );

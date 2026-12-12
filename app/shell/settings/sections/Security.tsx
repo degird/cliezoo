@@ -3,6 +3,7 @@
  * per role, sign-in length and new sign-in alerts.
  */
 import { __ } from '@wordpress/i18n';
+import { api as rest, useQuery } from '@cliezoo/data';
 import { Checkbox, Switch, TextField } from '@cliezoo/ui';
 import { Fieldset, SettingsForm, useSettings } from '../useSettings';
 
@@ -20,8 +21,35 @@ const ROLES = (): Array< [ string, string ] > => [
 	[ 'client_viewer', __( 'Client viewer', 'cliezoo' ) ],
 ];
 
+/**
+ * The built-in roles, then any the studio made itself (Cliezoo Pro).
+ */
+function useRoles(): Array< [ string, string ] > {
+	const roles = useQuery( {
+		queryKey: [ 'roles' ],
+		staleTime: 60_000,
+		queryFn: async () =>
+			(
+				await rest.get< {
+					roles: Array< {
+						key: string;
+						label: string;
+						builtin: boolean;
+					} >;
+				} >( '/roles' )
+			).data,
+	} );
+	return [
+		...ROLES(),
+		...( roles.data?.roles ?? [] )
+			.filter( ( role ) => ! role.builtin )
+			.map( ( role ): [ string, string ] => [ role.key, role.label ] ),
+	];
+}
+
 export default function Security() {
 	const s = useSettings( 'security' );
+	const roles = useRoles();
 	const v = s.values;
 	const required = ( v.require_2fa_roles as string[] ) ?? [];
 	// Roles given the API on its own (the "API and webhooks" permission).
@@ -62,7 +90,7 @@ export default function Security() {
 					) }
 				</p>
 				<div className="mt-4 grid gap-2 sm:grid-cols-3">
-					{ ROLES().map( ( [ role, label ] ) => (
+					{ roles.map( ( [ role, label ] ) => (
 						<Checkbox
 							key={ role }
 							isSelected={ required.includes( role ) }
@@ -91,7 +119,7 @@ export default function Security() {
 					) }
 				</p>
 				<div className="mt-4 grid gap-2 sm:grid-cols-3">
-					{ ROLES()
+					{ roles
 						.filter(
 							( [ role ] ) =>
 								! role.startsWith( 'client_' ) &&

@@ -70,8 +70,9 @@ final class Taxonomies {
 	 */
 	public function seed(): void {
 		global $wpdb;
-		$table = esc_sql( $this->table() );
+		$table = $this->table();
 		foreach ( $this->definitions() as $key => $definition ) {
+			// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
 			$count = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE list = %s", $key ) );
 			if ( $count > 0 ) {
 				continue;
@@ -84,6 +85,9 @@ final class Taxonomies {
 						'value'      => $seed[0],
 						'label'      => $seed[1],
 						'color'      => $seed[2] ?? null,
+						// What else a value carries: a sub-type the types it
+						// belongs to (C-0328).
+						'meta'       => isset( $seed[3] ) ? (string) wp_json_encode( $seed[3] ) : null,
 						'position'   => $position,
 						'is_default' => 0 === $position ? 1 : 0,
 					)
@@ -117,7 +121,7 @@ final class Taxonomies {
 			return $cached;
 		}
 		global $wpdb;
-		$rows = (array) $wpdb->get_results( "SELECT uid, list, value, label, color, position, is_default FROM {$this->table()} ORDER BY list, position, id", ARRAY_A );
+		$rows = (array) $wpdb->get_results( "SELECT uid, list, value, label, color, position, is_default, meta FROM {$this->table()} ORDER BY list, position, id", ARRAY_A );
 		$out  = array();
 		foreach ( $rows as $row ) {
 			$out[ (string) $row['list'] ][] = array(
@@ -127,11 +131,26 @@ final class Taxonomies {
 				'color'      => $row['color'],
 				'position'   => (int) $row['position'],
 				'is_default' => (bool) $row['is_default'],
+				// The parent values this one belongs to, where the list has
+				// them; empty means every one (C-0328).
+				'for'        => self::belongs_to( $row['meta'] ?? null ),
 			);
 		}
 		wp_cache_set( 'lists', $out, 'cliezoo' );
 		$this->cache = $out;
 		return $out;
+	}
+
+	/**
+	 * The values a list value belongs to, read from its meta.
+	 *
+	 * @param mixed $meta The stored meta.
+	 * @return string[]
+	 */
+	public static function belongs_to( $meta ): array {
+		$read = is_string( $meta ) ? json_decode( $meta, true ) : $meta;
+		$for  = is_array( $read ) ? ( $read['for'] ?? array() ) : array();
+		return array_values( array_filter( array_map( 'strval', is_array( $for ) ? $for : array() ) ) );
 	}
 
 	/**
@@ -236,7 +255,15 @@ final class Taxonomies {
 				if ( $field->list !== $list ) {
 					continue;
 				}
-				$moved += (int) $wpdb->query( $wpdb->prepare( 'UPDATE %i SET %i = %s WHERE %i = %s', $entity->table(), $column, $replace, $column, $value ) );
+				// Cleared, a record says nothing, as one never given a value
+				// does; a column that cannot be empty goes back to its default.
+				$to = $replace;
+				if ( null === $to && $field->not_null() ) {
+					$to = (string) $field->default !== $value ? (string) $field->default : '';
+				}
+				$moved += (int) ( null === $to
+					? $wpdb->query( $wpdb->prepare( "UPDATE {$entity->table()} SET {$column} = NULL WHERE {$column} = %s", $value ) ) // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter
+					: $wpdb->query( $wpdb->prepare( "UPDATE {$entity->table()} SET {$column} = %s WHERE {$column} = %s", $to, $value ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter
 			}
 		}
 		$repo->delete( (int) $term['id'] );

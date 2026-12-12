@@ -3,7 +3,6 @@
 	"description": "Cliezoo: run your whole client business inside WordPress.",
 	"type": "wordpress-plugin",
 	"license": "GPL-2.0-or-later",
-	"homepage": "https://cliezoo.com/",
 	"require": {
 		"php": ">=8.1",
 		"lbuchs/webauthn": "^2.2",

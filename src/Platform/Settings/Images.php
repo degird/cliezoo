@@ -110,6 +110,8 @@ final class Images {
 		if ( ! isset( self::TYPES[ $mime ] ) ) {
 			throw ActionError::validation( __( 'A PNG, JPEG, GIF or WebP picture, please.', 'cliezoo' ) );
 		}
+		// A picture that is also a program is not written anywhere.
+		\Cliezoo\Infrastructure\Storage\FileValidator::assert_no_code( $bytes );
 
 		$base = sanitize_file_name( pathinfo( $name, PATHINFO_FILENAME ) );
 		$file = ( '' !== $base ? $base : 'image' ) . '.' . self::TYPES[ $mime ];

@@ -1,9 +1,9 @@
 /**
  * The people at one client, on the client's own page.
  */
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { __ } from '@wordpress/i18n';
-import { Plus } from 'lucide-react';
+import { Plus, Upload } from 'lucide-react';
 import { api, useQuery, useQueryClient } from '@cliezoo/data';
 import {
 	Avatar,
@@ -17,12 +17,26 @@ import {
 } from '@cliezoo/ui';
 import { RouterLink } from '../../packages/app';
 import { RecordForm } from '../../packages/app/form/RecordForm';
+const ImportDialog = lazy( () =>
+	import(
+		/* webpackChunkName: "import-dialog" */ '../../packages/app/import/ImportDialog'
+	).then( ( m ) => ( {
+		default: m.ImportDialog,
+	} ) )
+);
 
 type Contact = Record< string, unknown > & {
 	uid: string;
 	name: string;
 	email?: string;
 };
+
+const PORTAL = (): Record< string, string > => ( {
+	invited: __( 'Invited', 'cliezoo' ),
+	active: __( 'Signed up', 'cliezoo' ),
+	deactivated: __( 'Switched off', 'cliezoo' ),
+	client_off: __( 'Off with the client', 'cliezoo' ),
+} );
 
 export function ContactsTab( {
 	record,
@@ -32,6 +46,7 @@ export function ContactsTab( {
 	const client = String( record.uid );
 	const queries = useQueryClient();
 	const [ adding, setAdding ] = useState( false );
+	const [ importing, setImporting ] = useState( false );
 
 	const contacts = useQuery( {
 		queryKey: [ 'contacts', 'of', client ],
@@ -51,17 +66,24 @@ export function ContactsTab( {
 		queries.invalidateQueries( { queryKey: [ 'contacts' ] } );
 
 	const rows = contacts.data ?? [];
+	const portal = PORTAL();
 
 	return (
 		<div className="space-y-4">
 			<div className="flex items-center justify-between gap-3">
 				<p className="text-sm text-muted">
 					{ __(
-						'The people you talk to at this client.',
+						'Anyone here can be given a way into the portal.',
 						'cliezoo'
 					) }
 				</p>
 				<div className="flex gap-2">
+					<Button
+						icon={ <Upload size={ 15 } aria-hidden="true" /> }
+						onPress={ () => setImporting( true ) }
+					>
+						{ __( 'Import', 'cliezoo' ) }
+					</Button>
 					<Button
 						icon={ <Plus size={ 15 } aria-hidden="true" /> }
 						onPress={ () => setAdding( true ) }
@@ -81,7 +103,7 @@ export function ContactsTab( {
 			{ ! contacts.isPending && ! contacts.isError && ! rows.length && (
 				<EmptyState title={ __( 'Nobody here yet', 'cliezoo' ) }>
 					{ __(
-						'Add the people you actually talk to.',
+						'Add the people you actually talk to. You can invite them to the portal now or later.',
 						'cliezoo'
 					) }
 				</EmptyState>
@@ -123,6 +145,21 @@ export function ContactsTab( {
 										.join( ' · ' ) }
 								</p>
 							</div>
+							{ !! portal[ String( contact.portal_status ) ] && (
+								<Badge
+									tone={
+										'active' === contact.portal_status
+											? 'success'
+											: 'neutral'
+									}
+								>
+									{
+										portal[
+											String( contact.portal_status )
+										]
+									}
+								</Badge>
+							) }
 						</li>
 					) ) }
 				</ul>
@@ -167,6 +204,16 @@ export function ContactsTab( {
 				/>
 			</Dialog>
 
+			<Suspense fallback={ null }>
+				{ importing && (
+					<ImportDialog
+						entity="contacts"
+						label={ __( 'Contacts', 'cliezoo' ) }
+						onClose={ () => setImporting( false ) }
+						onDone={ () => refresh() }
+					/>
+				) }
+			</Suspense>
 		</div>
 	);
 }

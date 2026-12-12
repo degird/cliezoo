@@ -1,8 +1,8 @@
 # Cliezoo
 
-A simple client manager inside WordPress: leads, clients, contacts and files, with a home dashboard and an inbox for your team.
+Run your client business inside WordPress: CRM, projects, tasks, files, a client portal, documents with e-signature, invoices and time.
 
-This is the public source code of the Cliezoo WordPress plugin (slug `cliezoo`). Website: [cliezoo.com](https://cliezoo.com/) · Documentation: [cliezoo.com/docs](https://cliezoo.com/docs/).
+This is the public source code of the Cliezoo WordPress plugin (slug `cliezoo`), as published on WordPress.org. Website: [cliezoo.com](https://cliezoo.com/) · Documentation: [cliezoo.com/docs](https://cliezoo.com/docs/).
 
 Licensed under the GPL, version 2 or later (see `LICENSE`).
 
@@ -11,18 +11,21 @@ Licensed under the GPL, version 2 or later (see `LICENSE`).
 | Folder / file | What it holds |
 |---|---|
 | `cliezoo.php` | The main plugin file |
-| `src/` | PHP: modules, REST API, permissions, storage, mail |
+| `src/` | PHP: modules, REST API, permissions, storage, mail, payments, AI |
+| `lib/pdf/` | Cliezoo's own PDF library, in plain PHP, with its fonts |
 | `templates/` | The HTML shells the app and public pages are drawn in |
+| `blocks/` | The `block.json` of each block-editor block |
+| `config/` | Data the plugin reads (such as which features are Pro's) |
 | `app/` | TypeScript/React and CSS source of everything in `build/` |
-| `app/shell/` | The app's screens, settings and account pages |
-| `app/modules/` | Leads, clients, contacts and files |
+| `app/shell/` | The app's frame, settings, account and sign-in screens |
+| `app/modules/` | One folder per area: leads, clients, contacts, deals, projects, boards, files, documents, invoices, time, forms, docs, calendar, conversations, portal, reports and the rest |
 | `app/packages/` | Shared code: `data` (API client, cache), `ui` (design system), `app` (router, lists, forms) |
-| `app/public/` | Public share and unsubscribe pages |
+| `app/public/` | Public pages: sharing links, signing, paying, forms |
+| `app/blocks/`, `app/embed/` | The blocks' editor code, and the script that sizes an embedded form |
 | `app/styles/` | CSS (Tailwind) |
-| `tools/webpack/` | A webpack loader that keeps only English in React Aria's string modules |
-| `tools/scripts/aria-locales.js` | Writes `build/aria-locales/*.js`, React Aria's interface strings for each other language |
-| `tools/scripts/package.mjs` | Builds the release zip |
-| `languages/` | Translation template |
+| `tools/webpack/aria-english-only.js` | A webpack loader that keeps only English in React Aria's string modules |
+| `tools/scripts/aria-locales.js` | Writes `build/aria-locales/*.js`, React Aria's interface strings for each other language, formatted and readable |
+| `licenses/`, `languages/` | Font licences, and the translation template |
 
 `build/`, `vendor/` and `vendor-prefixed/` are generated and are not in this repository.
 
@@ -50,33 +53,14 @@ composer prefix-vendor
 
 This installs [Action Scheduler](https://github.com/woocommerce/action-scheduler) into `vendor/`, and [WebAuthn](https://github.com/lbuchs/WebAuthn) into `vendor-prefixed/`, renamed into the plugin's namespace with [Strauss](https://github.com/BrianHenryIE/strauss) so it cannot clash with another plugin's copy.
 
-## Making the release zip
+## Building the plugin zip
 
-After both steps above:
+With `build/`, `vendor/` and `vendor-prefixed/` made as above, the plugin folder is ready to copy into `wp-content/plugins/cliezoo/`. The release zip on WordPress.org also carries this source: `app/`, `tools/`, `package.json`, `composer.json`, `composer.lock` and the build configuration, so the plugin can be read and rebuilt from its own folder. It leaves out only the tests.
 
-```bash
-node tools/scripts/package.mjs
-```
+## External services
 
-The zip is written to `dist/cliezoo-<version>.zip`. It needs Docker, which it uses to write a production autoloader. The zip carries the PHP, the built files and the runtime libraries. The source in `app/` and the build tools stay in this repository.
+Cliezoo needs no account or service of its own and contacts nothing by itself (Revoye, an optional AI service by Degird, is used only when an administrator adds a Revoye key). Every service it can contact, what is sent, when and why, with each service's terms and privacy policy, is listed in [readme.txt](readme.txt), under "External services". Each one is off until an administrator sets it up, or until a person uses it.
 
-## Trying it locally
+## Reporting a bug or a security problem
 
-`.wp-env.json` runs WordPress with the packaged plugin (`dist/cliezoo`) and [Plugin Check](https://wordpress.org/plugins/plugin-check/):
-
-```bash
-npx wp-env start
-npx wp-env run cli wp plugin check cliezoo
-```
-
-## Third-party libraries in the bundles
-
-All are open source and installed from npm: React, [React Aria Components](https://github.com/adobe/react-spectrum), [TanStack](https://github.com/TanStack) Query, Router, Table and Virtual, [Tiptap](https://github.com/ueberdosis/tiptap) and [ProseMirror](https://github.com/ProseMirror), [highlight.js](https://github.com/highlightjs/highlight.js) and [lowlight](https://github.com/wooorm/lowlight), [React Hook Form](https://github.com/react-hook-form/react-hook-form), [Zod](https://github.com/colinhacks/zod), [Zustand](https://github.com/pmndrs/zustand), [date-fns](https://github.com/date-fns/date-fns), [DOMPurify](https://github.com/cure53/DOMPurify), [Lucide](https://github.com/lucide-icons/lucide), [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator), [SimpleWebAuthn](https://github.com/MasterKale/SimpleWebAuthn) and the [Inter](https://github.com/fontsource/font-files) font. WordPress packages (`@wordpress/*`) and React are loaded from WordPress itself.
-
-## Contributing
-
-Bug reports, ideas and pull requests are welcome. Open an [issue](https://github.com/degird/cliezoo/issues) or a pull request.
-
-## Security
-
-Please report security problems to hello@degird.com, not in a public issue.
+Bugs, ideas and pull requests are welcome here. Please report security problems privately to hello@degird.com, not in a public issue (see `SECURITY.md`).

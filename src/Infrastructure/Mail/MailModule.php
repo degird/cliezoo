@@ -316,6 +316,7 @@ final class MailModule extends BaseModule {
 				)
 				->rest( 'POST', '/settings/email/domain/check' )
 				->readonly()
+				->with( array( 'outbound' => true ) )
 		);
 
 		$registry->add(
@@ -420,7 +421,7 @@ final class MailModule extends BaseModule {
 						$sample['is_client'] = ! empty( $in['as_client'] );
 						$meta                = array( 'locale' => (string) ( $in['locale'] ?? '' ) );
 						foreach ( (array) ( $in['parts'] ?? array() ) as $part => $value ) {
-							if ( in_array( $part, array( 'subject', 'body', 'greeting', 'closing' ), true ) ) {
+							if ( in_array( $part, Mailer::OVERRIDES, true ) ) {
 								$meta[ 'override_' . $part ] = (string) $value;
 							}
 						}

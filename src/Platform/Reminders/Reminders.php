@@ -133,11 +133,12 @@ final class Reminders {
 			// "A role" in the Who list: everybody active with that role.
 			'roles'    => $roles,
 			/**
-			 * Whether team recipients can be chosen (teams, from add-ons).
+			 * The teams a rule can tell (Pro teams), as uid and name. None
+			 * without them (E-0400).
 			 *
-			 * @param bool $teams Default false.
+			 * @param array $teams Default none.
 			 */
-			'teams'    => (bool) apply_filters( 'cliezoo_reminder_teams', false ),
+			'teams'    => array_values( array_filter( (array) apply_filters( 'cliezoo_reminder_teams', array() ), 'is_array' ) ),
 		);
 	}
 
@@ -189,9 +190,18 @@ final class Reminders {
 			$data['scope_id'] = null;
 		} else {
 			$type = array(
-				'client'  => 'clients',
-				'project' => 'projects',
-				'record'  => (string) $merged['target_type'],
+				'client'   => 'clients',
+				'project'  => 'projects',
+				'record'   => (string) $merged['target_type'],
+				/**
+				 * The kind of record that is a "schedule" for this record
+				 * type: what made it, when something does (an add-on's
+				 * recurring invoices). '' when there is none.
+				 *
+				 * @param string $entity      Default ''.
+				 * @param string $target_type The record type reminded of.
+				 */
+				'schedule' => (string) apply_filters( 'cliezoo_reminder_schedule_entity', '', (string) $merged['target_type'] ),
 			)[ $scope ] ?? '';
 			if ( '' === $type || ! $this->plugin->entities()->has( $type ) ) {
 				throw ActionError::validation( __( 'Choose what this reminder applies to.', 'cliezoo' ), array( 'scope_type' => __( 'Unknown scope.', 'cliezoo' ) ) );
@@ -258,9 +268,18 @@ final class Reminders {
 	public function rules_for( string $type, array $row ): array {
 		$entity = $this->plugin->entities()->get( $type );
 		$levels = array(
-			'record'  => (int) $row['id'],
-			'project' => '' !== $entity->project_field ? (int) ( $row[ $entity->project_field ] ?? 0 ) : ( 'projects' === $type ? (int) $row['id'] : 0 ),
-			'client'  => '' !== $entity->client_field ? (int) ( $row[ $entity->client_field ] ?? 0 ) : ( 'clients' === $type ? (int) $row['id'] : 0 ),
+			'record'   => (int) $row['id'],
+			/**
+			 * The schedule a record was made by, as a row id, when an add-on
+			 * makes records on a schedule (D-0072). 0 when none.
+			 *
+			 * @param int    $schedule Default 0.
+			 * @param string $type     The record type.
+			 * @param array  $row      The record.
+			 */
+			'schedule' => (int) apply_filters( 'cliezoo_reminder_schedule_of', 0, $type, $row ),
+			'project'  => '' !== $entity->project_field ? (int) ( $row[ $entity->project_field ] ?? 0 ) : ( 'projects' === $type ? (int) $row['id'] : 0 ),
+			'client'   => '' !== $entity->client_field ? (int) ( $row[ $entity->client_field ] ?? 0 ) : ( 'clients' === $type ? (int) $row['id'] : 0 ),
 		);
 		$all    = $this->rules()->where(
 			array(
@@ -281,7 +300,7 @@ final class Reminders {
 		}
 		$out = array();
 		foreach ( $by as $levels_found ) {
-			foreach ( array( 'record', 'project', 'client', 'workspace' ) as $level ) {
+			foreach ( array( 'record', 'schedule', 'project', 'client', 'workspace' ) as $level ) {
 				if ( ! empty( $levels_found[ $level ] ) ) {
 					$out = array_merge( $out, $levels_found[ $level ] );
 					break;
@@ -300,21 +319,95 @@ final class Reminders {
 	 * @return int Occurrences planned.
 	 */
 	public function plan( string $type, array $row, ?int $now = null ): int {
+		// Most kinds of record have no reminders, and every save comes here:
+		// they are turned away before the lock's two round trips.
+		if ( ! $this->targets()->get( $type ) ) {
+			return 0;
+		}
+		// One plan of a record at a time. A rule's reminders carry no
+		// person, and a unique key with an empty column lets any number of
+		// copies in, so two plans running together could each add the same
+		// occurrence and both be sent (G-0273).
+		global $wpdb;
+		$lock = 'cliezoo_plan_' . md5( $type . '|' . (int) ( $row['id'] ?? 0 ) );
+		$wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 10)', $lock ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- A named lock, not data.
+		try {
+			return $this->plan_alone( $type, $row, $now );
+		} finally {
+			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- A named lock, not data.
+		}
+	}
+
+	/**
+	 * Plans a record's reminders, while holding its lock.
+	 *
+	 * @param string               $type Entity.
+	 * @param array<string, mixed> $row  Record.
+	 * @param int|null             $now  Unix time.
+	 * @return int How many were planned.
+	 */
+	private function plan_alone( string $type, array $row, ?int $now = null ): int {
 		$target = $this->targets()->get( $type );
 		if ( ! $target ) {
 			return 0;
 		}
 		$now = $now ?? time();
-		$this->cancel_rules_for( $type, (int) $row['id'] );
 		if ( ! empty( $row['deleted_at'] ) || ! empty( $row['archived_at'] ) ) {
+			$this->cancel_rules_for( $type, (int) $row['id'] );
 			return 0;
+		}
+		$this->cancel_rules_for( $type, (int) $row['id'], true );
+		// What already happened to this record's reminders holds. Every edit
+		// threw away paused rows and planned afresh, so a pause or a skip
+		// came back on the next change, and a one-off reminder edited within
+		// the hour after it went was sent again (E-0405, E-0410).
+		$done   = array();
+		$paused = array();
+		foreach ( $this->occurrences()->where(
+			array(
+				'object_type' => $type,
+				'object_id'   => (int) $row['id'],
+			),
+			'id',
+			500
+		) as $was ) {
+			if ( empty( $was['rule_id'] ) ) {
+				continue;
+			}
+			if ( 'paused' === (string) $was['status'] ) {
+				$paused[ (int) $was['rule_id'] ] = true;
+			} elseif ( 'pending' === (string) $was['status'] && ! empty( $was['edited'] ) ) {
+				// Changed by hand: it stays as it was set, and is not
+				// planned a second time.
+				$paused[ (int) $was['rule_id'] ] = true;
+			} elseif ( 'pending' !== (string) $was['status'] ) {
+				$done[ (int) $was['rule_id'] ][ (int) $was['occurrence'] ] = (string) $was['due_at'];
+			}
 		}
 		$planned = 0;
 		foreach ( $this->rules_for( $type, $row ) as $rule ) {
-			if ( $this->stopped( $target, $rule, $row ) ) {
+			if ( isset( $paused[ (int) $rule['id'] ] ) || $this->stopped( $target, $rule, $row ) ) {
 				continue;
 			}
 			$due = $this->first_due( $type, $target, $rule, $row, $now );
+			if ( null === $due ) {
+				continue;
+			}
+			// An occurrence already sent or skipped is not planned again; a
+			// repeating rule goes on to the next one it has.
+			$repeat = (int) $rule['repeat_minutes'] * MINUTE_IN_SECONDS;
+			$max    = (int) $rule['max_count'];
+			while ( isset( $done[ (int) $rule['id'] ][ $due[1] ] ) && gmdate( 'Y-m-d H:i:s', $due[0] ) === $done[ (int) $rule['id'] ][ $due[1] ] ) {
+				if ( $repeat <= 0 ) {
+					$due = null;
+					break;
+				}
+				$due = array( $this->step( $due[0], (int) $rule['repeat_minutes'], $this->rule_zone( $type, $target, $rule, $row ) ), $due[1] + 1 );
+				if ( $max > 0 && $due[1] > $max ) {
+					$due = null;
+					break;
+				}
+			}
 			if ( null === $due ) {
 				continue;
 			}
@@ -348,7 +441,16 @@ final class Reminders {
 		if ( null === $base ) {
 			return null;
 		}
-		$due        = $this->apply_offset( $base, $rule );
+		$due = $this->apply_offset( $base, $rule );
+		// "Send at" is the time of day on the day the offset lands on,
+		// whatever the field holds: "1 day before, at 09:00" on a meeting at
+		// 15:00 went at 15:00 the day before (E-0398). Only for whole days —
+		// "2 hours before" is its own time.
+		$at = (string) ( $rule['at_time'] ?? '' );
+		if ( '' !== $at && 'on' !== (string) ( $rule['anchor'] ?? '' ) && 0 === ( (int) ( $rule['offset_minutes'] ?? 0 ) ) % 1440 ) {
+			$local = ( new \DateTimeImmutable( '@' . $due ) )->setTimezone( $this->rule_zone( $type, $target, $rule, $row ) );
+			$due   = $local->setTime( (int) substr( $at, 0, 2 ), (int) substr( $at, 3, 2 ) )->getTimestamp();
+		}
 		$occurrence = 1;
 		$repeat     = (int) $rule['repeat_minutes'] * MINUTE_IN_SECONDS;
 		$max        = (int) $rule['max_count'];
@@ -358,7 +460,7 @@ final class Reminders {
 				return null;
 			}
 			$steps       = (int) ceil( ( $now - $due ) / $repeat );
-			$due        += $steps * $repeat;
+			$due         = $this->step( $due, (int) $rule['repeat_minutes'], $this->rule_zone( $type, $target, $rule, $row ), $steps );
 			$occurrence += $steps;
 			if ( $max > 0 && $occurrence > $max ) {
 				return null;
@@ -392,13 +494,13 @@ final class Reminders {
 		if ( ! $date_only ) {
 			$moment = new \DateTimeImmutable( $value, new \DateTimeZone( 'UTC' ) );
 			if ( 'on' === $rule['anchor'] && ! empty( $rule['at_time'] ) ) {
-				$zone   = $this->zone( $target, $row );
+				$zone   = $this->rule_zone( $type, $target, $rule, $row );
 				$local  = $moment->setTimezone( $zone );
 				$moment = $local->setTime( (int) substr( (string) $rule['at_time'], 0, 2 ), (int) substr( (string) $rule['at_time'], 3, 2 ) );
 			}
 			return $moment;
 		}
-		$zone = $this->zone( $target, $row );
+		$zone = $this->rule_zone( $type, $target, $rule, $row );
 		$time = ! empty( $rule['at_time'] ) ? (string) $rule['at_time'] : '09:00';
 		return new \DateTimeImmutable( substr( $value, 0, 10 ) . ' ' . $time . ':00', $zone );
 	}
@@ -433,7 +535,63 @@ final class Reminders {
 	}
 
 	/**
-	 * Recipient time zone for a record (target callback → workspace).
+	 * The next time of a repeat. Whole days are stepped on the clock, so a
+	 * daily reminder at nine stays at nine across a clock change; added as
+	 * seconds it arrived at ten after the spring change (G-0273). Shorter
+	 * repeats are a length of time, and stay one.
+	 *
+	 * @param int           $due     The time it was due (Unix).
+	 * @param int           $minutes The repeat, in minutes.
+	 * @param \DateTimeZone $zone    The clock it keeps.
+	 * @param int           $times   How many repeats to step.
+	 * @return int
+	 */
+	private function step( int $due, int $minutes, \DateTimeZone $zone, int $times = 1 ): int {
+		if ( $minutes > 0 && 0 === $minutes % 1440 ) {
+			return ( new \DateTimeImmutable( '@' . $due ) )->setTimezone( $zone )->modify( '+' . ( intdiv( $minutes, 1440 ) * $times ) . ' days' )->getTimestamp();
+		}
+		return $due + $minutes * MINUTE_IN_SECONDS * $times;
+	}
+
+	/**
+	 * The clock a rule's reminder is due on: the client's, for a rule that
+	 * writes only to the client's contact; otherwise the record's.
+	 *
+	 * @param string               $type   Entity.
+	 * @param array<string, mixed> $target Target.
+	 * @param array<string, mixed> $rule   Rule.
+	 * @param array<string, mixed> $row    Row.
+	 * @return \DateTimeZone
+	 */
+	private function rule_zone( string $type, array $target, array $rule, array $row ): \DateTimeZone {
+		// A rule that writes only to the client's contact is due on their
+		// clock: "on the due date at 09:00" reached a Tokyo client at five
+		// in the afternoon, because no zone but the workspace's was ever
+		// read (G-0461). A rule that reaches the team keeps the record's.
+		$to = $rule['recipients'] ?? array();
+		$to = is_string( $to ) ? (array) json_decode( $to, true ) : (array) $to;
+		if ( ! is_callable( $target['timezone'] ?? null ) && array( 'client_contact' ) === array_values( $to ) ) {
+			$contact = $this->client_contact( $type, $row );
+			$zone    = (string) ( $contact['timezone'] ?? '' );
+			if ( '' === $zone && $this->plugin->entities()->has( 'clients' ) ) {
+				$entity = $this->plugin->entities()->get( $type );
+				$client = 'clients' === $type ? (int) $row['id'] : ( '' !== $entity->client_field ? (int) ( $row[ $entity->client_field ] ?? 0 ) : 0 );
+				$found  = $client ? $this->plugin->service( 'clients' )->repository()->find( $client ) : null;
+				$zone   = (string) ( $found['timezone'] ?? '' );
+			}
+			if ( '' !== $zone ) {
+				try {
+					return new \DateTimeZone( $zone );
+				} catch ( \Exception $error ) {
+					unset( $error );
+				}
+			}
+		}
+		return $this->zone( $target, $row );
+	}
+
+	/**
+	 * The record's clock: its target's say, else the workspace's.
 	 *
 	 * @param array<string, mixed> $target Target.
 	 * @param array<string, mixed> $row    Row.
@@ -460,22 +618,41 @@ final class Reminders {
 	 * @return bool
 	 */
 	private function stopped( array $target, array $rule, array $row ): bool {
-		$stop   = null === $rule['stop_statuses'] ? (array) $target['stop'] : (array) json_decode( (string) $rule['stop_statuses'], true );
+		// A date may stop on statuses of its own: a contract's end is worth
+		// chasing once it is signed, the very status that stops its offer.
+		$own    = (array) ( $target['stop_by_date'] ?? array() );
+		$field  = (string) ( $rule['date_field'] ?? '' );
+		$stop   = null === $rule['stop_statuses'] ? (array) ( $own[ $field ] ?? $target['stop'] ) : (array) json_decode( (string) $rule['stop_statuses'], true );
 		$column = (string) $target['status'];
+		// Done in a way no status says: a task ticked off, a milestone
+		// closed. Without it their reminders came back on the next edit
+		// and went out after the work was finished (G-0462).
+		if ( is_callable( $target['finished'] ?? null ) && call_user_func( $target['finished'], $row ) ) {
+			return true;
+		}
 		return '' !== $column && isset( $row[ $column ] ) && in_array( (string) $row[ $column ], array_map( 'strval', $stop ), true );
 	}
 
 	/**
 	 * Cancels pending rule occurrences of a record (personal reminders stay).
 	 *
-	 * @param string $type Entity.
-	 * @param int    $id   Row id.
+	 * @param string $type        Entity.
+	 * @param int    $id          Row id.
+	 * @param bool   $keep_edited Keep the ones changed by hand.
 	 * @return void
 	 */
-	private function cancel_rules_for( string $type, int $id ): void {
+	private function cancel_rules_for( string $type, int $id, bool $keep_edited = false ): void {
 		global $wpdb;
-		$table = esc_sql( $this->plugin->entities()->get( 'reminders' )->table() );
-		$wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE object_type = %s AND object_id = %d AND rule_id IS NOT NULL AND status IN ('pending','paused')", $type, $id ) );
+		$table = $this->plugin->entities()->get( 'reminders' )->table();
+		// Only what is still to be planned: a paused one stays paused, and
+		// one changed by hand stays as it was set.
+		if ( $keep_edited ) {
+			// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
+			$wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE object_type = %s AND object_id = %d AND rule_id IS NOT NULL AND status = 'pending' AND ( edited IS NULL OR edited = 0 )", $type, $id ) );
+			return;
+		}
+		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE object_type = %s AND object_id = %d AND rule_id IS NOT NULL AND status = 'pending'", $type, $id ) );
 	}
 
 	/**
@@ -487,7 +664,8 @@ final class Reminders {
 	 */
 	public function cancel_for( string $type, int $id ): void {
 		global $wpdb;
-		$table = esc_sql( $this->plugin->entities()->get( 'reminders' )->table() );
+		$table = $this->plugin->entities()->get( 'reminders' )->table();
+		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
 		$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET status = 'cancelled' WHERE object_type = %s AND object_id = %d AND status IN ('pending','paused')", $type, $id ) );
 	}
 
@@ -500,9 +678,10 @@ final class Reminders {
 	public function process_due( ?int $now = null ): int {
 		global $wpdb;
 		$now   = $now ?? time();
-		$table = esc_sql( $this->plugin->entities()->get( 'reminders' )->table() );
-		$ids   = $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$table} WHERE status = 'pending' AND due_at <= %s ORDER BY due_at LIMIT %d", gmdate( 'Y-m-d H:i:s', $now ), self::BATCH ) );
-		$sent  = 0;
+		$table = $this->plugin->entities()->get( 'reminders' )->table();
+		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
+		$ids  = $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$table} WHERE status = 'pending' AND due_at <= %s ORDER BY due_at LIMIT %d", gmdate( 'Y-m-d H:i:s', $now ), self::BATCH ) );
+		$sent = 0;
 		foreach ( (array) $ids as $id ) {
 			$sent += $this->deliver( (int) $id, $now ) ? 1 : 0;
 		}
@@ -582,6 +761,10 @@ final class Reminders {
 			$repo->update( $id, array( 'status' => 'skipped' ) );
 			return false;
 		}
+		// What somebody wrote on this one reminder says it, not the rule.
+		if ( '' !== trim( (string) ( $occurrence['message'] ?? '' ) ) ) {
+			$rule['message'] = (string) $occurrence['message'];
+		}
 		$result = $this->send( $entity->name, $target, $rule, $row, $title, $path, (int) $occurrence['occurrence'] );
 		$repo->update( $id, array( 'result' => wp_json_encode( $result ) ) );
 
@@ -589,9 +772,10 @@ final class Reminders {
 		$max    = (int) $rule['max_count'];
 		$next   = (int) $occurrence['occurrence'] + 1;
 		if ( $repeat > 0 && ( 0 === $max || $next <= $max ) ) {
-			$due = strtotime( (string) $occurrence['due_at'] . ' UTC' ) + $repeat * MINUTE_IN_SECONDS;
+			$clock = $this->rule_zone( $type, $target, $rule, $row );
+			$due   = $this->step( (int) strtotime( (string) $occurrence['due_at'] . ' UTC' ), $repeat, $clock );
 			while ( $due <= $now ) {
-				$due += $repeat * MINUTE_IN_SECONDS;
+				$due = $this->step( $due, $repeat, $clock );
 				++$next;
 			}
 			if ( 0 === $max || $next <= $max ) {
@@ -608,7 +792,7 @@ final class Reminders {
 			}
 		}
 		/**
-		 * A reminder was sent (activity, escalation).
+		 * A reminder was sent (activity, escalation, AI tone in Pro).
 		 *
 		 * @param array $rule   Rule.
 		 * @param array $row    Record row.
@@ -666,7 +850,7 @@ final class Reminders {
 			}
 		}
 		/**
-		 * Resolve team recipients (teams, from add-ons): returns member ids.
+		 * Resolve team recipients (Pro teams): returns member ids.
 		 *
 		 * @param int[] $members Members.
 		 * @param array $wanted  Wanted recipients.
@@ -682,8 +866,14 @@ final class Reminders {
 		$message = '' !== $message
 			? \Cliezoo\Infrastructure\Mail\TemplateEngine::render( $message, $context + array( 'occurrence' => $occurrence ), false )
 			: __( 'This is a friendly reminder.', 'cliezoo' );
+		// The subject is filled the way the message is: "{{number}} is
+		// overdue" reached the team as written, and an outside address got
+		// the template's subject instead of the rule's (E-0403).
+		$subject = '' !== (string) $rule['subject']
+			? wp_strip_all_tags( \Cliezoo\Infrastructure\Mail\TemplateEngine::render( (string) $rule['subject'], $context + array( 'occurrence' => $occurrence ), false ) )
+			: '';
 		/**
-		 * Rewrites the reminder message (for add-ons).
+		 * Rewrites the reminder message (Pro: AI escalating tone).
 		 *
 		 * @param string $message    Message.
 		 * @param array  $rule       Rule.
@@ -702,11 +892,13 @@ final class Reminders {
 				$members,
 				array(
 					/* translators: %s: record title. */
-					'title'  => '' !== (string) $rule['subject'] ? (string) $rule['subject'] : sprintf( __( 'Reminder: %s', 'cliezoo' ), $title ),
-					'body'   => $message,
-					'path'   => $path,
-					'entity' => $this->plugin->entities()->get( $type ),
-					'row'    => $row,
+					'title'    => '' !== $subject ? $subject : sprintf( __( 'Reminder: %s', 'cliezoo' ), $title ),
+					'body'     => $message,
+					'path'     => $path,
+					'entity'   => $this->plugin->entities()->get( $type ),
+					'row'      => $row,
+					// The rule's own channels, not each person's usual ones.
+					'channels' => array_values( array_intersect( $channels, array( 'inapp', 'email' ) ) ),
 				)
 			);
 		}
@@ -725,7 +917,7 @@ final class Reminders {
 					'object_id'   => (int) $row['id'],
 					'client_id'   => $row['client_id'] ?? null,
 					'category'    => 'reminder',
-				);
+				) + ( '' !== $subject ? array( 'override_subject' => $subject ) : array() );
 				// Somebody outside the team has no notification settings, so
 				// the workspace's working hours stand in for theirs, in their
 				// own time zone (cliezoo.md §6.46, "Quiet hours").
@@ -736,7 +928,19 @@ final class Reminders {
 				// the call. Sent now instead, early rather than useless.
 				if ( $hold > 0 && 'before' === (string) ( $rule['anchor'] ?? '' ) ) {
 					$moment = (string) ( $row[ (string) ( $rule['date_field'] ?? '' ) ] ?? '' );
-					$at     = '' !== $moment ? strtotime( $moment . ( str_contains( $moment, ':' ) ? ' UTC' : ' 23:59:59 UTC' ) ) : false;
+					// A day with no time ends at midnight on the record's own
+					// clock, not UTC's: in a UTC+13 studio a reminder held
+					// past the due date's end arrived the day after (G-0461).
+					$at = false;
+					if ( '' !== $moment ) {
+						try {
+							$at = str_contains( $moment, ':' )
+								? strtotime( $moment . ' UTC' )
+								: ( new \DateTimeImmutable( $moment . ' 23:59:59', $this->zone( $target, $row ) ) )->getTimestamp();
+						} catch ( \Exception $error ) {
+							unset( $error );
+						}
+					}
 					if ( $at && ( $this->now ?? time() ) + $hold >= $at ) {
 						$hold = 0;
 					}
@@ -752,15 +956,17 @@ final class Reminders {
 			}
 		}
 		/**
-		 * Extra channels (from add-ons).
+		 * Extra channels (Pro: SMS, WhatsApp, Slack, push).
 		 *
 		 * @param array  $result   Result counters.
 		 * @param array  $channels Channels.
 		 * @param array  $rule     Rule.
 		 * @param array  $row      Row.
 		 * @param string $message  Message.
+		 * @param int[]  $members  The team members it is for.
+		 * @param array  $emails   The people outside the team it is for (address => name).
 		 */
-		return (array) apply_filters( 'cliezoo_reminder_channels', $result, $channels, $rule, $row, $message );
+		return (array) apply_filters( 'cliezoo_reminder_channels', $result, $channels, $rule, $row, $message, $members, $emails );
 	}
 
 	/**
@@ -1071,7 +1277,15 @@ final class Reminders {
 	 * @throws ActionError When the time is invalid.
 	 */
 	public function personal( Actor $actor, string $type, array $row, string $at, string $message ): array {
-		$time = strtotime( $at );
+		// A time that says no zone is on the studio's clock, not UTC's:
+		// "Monday 10:00" from an agent landed hours off (G-0545). One that
+		// says its zone (the app sends Z) keeps it.
+		try {
+			$time = '' !== trim( $at ) ? ( new \DateTimeImmutable( $at, wp_timezone() ) )->getTimestamp() : false;
+		} catch ( \Exception $error ) {
+			unset( $error );
+			$time = false;
+		}
 		if ( false === $time ) {
 			throw ActionError::validation( __( 'Please choose a date and time.', 'cliezoo' ) );
 		}
@@ -1135,13 +1349,71 @@ final class Reminders {
 				);
 				break;
 			case 'skip':
+				// Only one still to go is skipped: a sent reminder written
+				// over as "skipped" lost the record that it went. And a
+				// repeating one goes on to its next time, which only sending
+				// used to plan, so a skip ended the series (E-0410).
+				if ( ! in_array( (string) $item['status'], array( 'pending', 'paused' ), true ) ) {
+					throw ActionError::conflict( __( 'This reminder has already gone, or been stopped.', 'cliezoo' ) );
+				}
 				$repo->update( (int) $item['id'], array( 'status' => 'skipped' ) );
+				if ( null !== $item['rule_id'] ) {
+					$record = $this->plugin->service( (string) $item['object_type'] )->repository()->find( (int) $item['object_id'] );
+					if ( $record ) {
+						$this->plan( (string) $item['object_type'], (array) $record );
+					}
+				}
 				break;
 			default:
 				if ( ! $this->deliver( (int) $item['id'], time(), true ) ) {
 					throw ActionError::conflict( __( 'This reminder could not be sent (it may already be sent or the record is closed).', 'cliezoo' ) );
 				}
 		}
+		return $this->present_occurrence( (array) $repo->find( (int) $item['id'] ) );
+	}
+
+	/**
+	 * Changes one reminder still to go: its time, its words, or both. The
+	 * rule is left alone, and a later re-plan keeps the change (E-0410).
+	 *
+	 * @param Actor                $actor Who.
+	 * @param string               $uid   Occurrence.
+	 * @param array<string, mixed> $in    at?, message?.
+	 * @return array<string, mixed>
+	 * @throws ActionError When it is not theirs to change, or already gone.
+	 */
+	public function edit( Actor $actor, string $uid, array $in ): array {
+		$repo = $this->occurrences();
+		$item = $repo->find_by_uid( $uid );
+		if ( ! $item ) {
+			throw ActionError::not_found();
+		}
+		if ( null === $item['rule_id'] ) {
+			if ( (int) $item['member_id'] !== $actor->member_id ) {
+				throw ActionError::not_found();
+			}
+		} else {
+			$parent = $this->plugin->policy()->parent_row( (string) $item['object_type'], (int) $item['object_id'] );
+			if ( ! $parent || ! $this->plugin->policy()->can( $actor, Policy::UPDATE, $parent[0], $parent[1] ) ) {
+				throw ActionError::forbidden();
+			}
+		}
+		if ( ! in_array( (string) $item['status'], array( 'pending', 'paused' ), true ) ) {
+			throw ActionError::conflict( __( 'This reminder has already gone, or been stopped.', 'cliezoo' ) );
+		}
+		$data = array( 'edited' => 1 );
+		if ( isset( $in['at'] ) && '' !== (string) $in['at'] ) {
+			$when = strtotime( (string) $in['at'] );
+			if ( false === $when ) {
+				throw ActionError::validation( __( 'Choose a date and a time.', 'cliezoo' ), array( 'at' => __( 'Choose a date and a time.', 'cliezoo' ) ) );
+			}
+			$data['due_at'] = gmdate( 'Y-m-d H:i:s', $when );
+		}
+		if ( array_key_exists( 'message', $in ) ) {
+			$text            = trim( wp_strip_all_tags( (string) $in['message'] ) );
+			$data['message'] = '' !== $text ? mb_substr( $text, 0, 500 ) : null;
+		}
+		$repo->update( (int) $item['id'], $data );
 		return $this->present_occurrence( (array) $repo->find( (int) $item['id'] ) );
 	}
 
@@ -1177,13 +1449,17 @@ final class Reminders {
 	 * @throws ActionError When the template is unknown.
 	 */
 	public function apply_template( Actor $actor, array $in ): array {
-		$template = $this->rules()->where(
-			array(
-				'scope_type'    => 'template',
-				'schedule_name' => (string) $in['schedule'],
-			),
-			'position'
+		// The schedule of that name for the record type it is applied to: a
+		// name saved for invoices and for documents added both, and threw
+		// on the one that did not fit (E-0409).
+		$where = array(
+			'scope_type'    => 'template',
+			'schedule_name' => (string) $in['schedule'],
 		);
+		if ( '' !== (string) ( $in['object_type'] ?? '' ) ) {
+			$where['target_type'] = (string) $in['object_type'];
+		}
+		$template = $this->rules()->where( $where, 'position' );
 		if ( ! $template ) {
 			throw ActionError::not_found();
 		}
@@ -1207,6 +1483,9 @@ final class Reminders {
 				'recipients'     => null === $rule['recipients'] ? array() : json_decode( (string) $rule['recipients'], true ),
 				'channels'       => null === $rule['channels'] ? array() : json_decode( (string) $rule['channels'], true ),
 				'position'       => (int) $rule['position'],
+				// A step switched off in the saved schedule stays off: the
+				// column's default turned it back on (E-0409).
+				'active'         => ! empty( $rule['active'] ),
 			);
 			if ( null !== $rule['stop_statuses'] ) {
 				$input['stop_statuses'] = json_decode( (string) $rule['stop_statuses'], true );

@@ -113,6 +113,10 @@ export function ConvertLead( {
 					label={ __( 'The client is called', 'cliezoo' ) }
 					value={ name }
 					onChange={ setName }
+					description={ __(
+						'What an invoice will be addressed to.',
+						'cliezoo'
+					) }
 				/>
 				<TextField
 					label={ __( 'Their contact', 'cliezoo' ) }

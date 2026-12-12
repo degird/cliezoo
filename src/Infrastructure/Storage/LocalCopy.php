@@ -9,7 +9,6 @@ declare( strict_types=1 );
 
 namespace Cliezoo\Infrastructure\Storage;
 
-use Cliezoo\Core\Data\Ulid;
 use Cliezoo\Infrastructure\Http\SafeHttp;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -108,7 +107,8 @@ final class LocalCopy {
 	private static function temp(): string {
 		$dir = LocalDriver::base() . '/tmp/copies';
 		wp_mkdir_p( $dir );
-		return $dir . '/' . strtolower( Ulid::generate() );
+		// Random, so a temporary copy's name says nothing about the file.
+		return $dir . '/' . bin2hex( random_bytes( 16 ) );
 	}
 
 	/**

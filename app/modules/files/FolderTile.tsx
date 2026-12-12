@@ -107,7 +107,9 @@ export function FolderTile( {
 						aria-hidden="true"
 					/>
 				) }
-				<span className="flex items-center gap-3 p-4">
+				{ /* Room at the end for the menu button laid over the corner,
+				     so a long name stops before it instead of running under. */ }
+				<span className="flex items-center gap-3 p-4 pe-10">
 					<Folder
 						size={ 22 }
 						className="shrink-0 text-accent-fg"

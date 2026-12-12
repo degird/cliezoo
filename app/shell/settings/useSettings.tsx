@@ -201,7 +201,10 @@ export function SettingsForm( {
 				{ children }
 			</fieldset>
 			{ canEdit && (
-				<div className="sticky bottom-16 z-10 flex items-center justify-end gap-2 rounded-lg border border-line bg-raised/95 p-3 shadow-md backdrop-blur lg:bottom-4">
+				<div
+					data-action-bar=""
+					className="sticky bottom-16 z-10 flex items-center justify-end gap-2 rounded-lg border border-line bg-raised/95 p-3 shadow-md backdrop-blur lg:bottom-4"
+				>
 					{ dirty && (
 						<span className="me-auto text-sm text-muted">
 							{ __( 'You have unsaved changes.', 'cliezoo' ) }

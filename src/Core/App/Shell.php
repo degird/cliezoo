@@ -152,8 +152,7 @@ final class Shell {
 	private function no_cache(): void {
 		foreach ( array( 'DONOTCACHEPAGE', 'DONOTCACHEOBJECT', 'DONOTCACHEDB', 'DONOTMINIFY', 'DONOTCDN', 'DONOTROCKETOPTIMIZE' ) as $constant ) {
 			if ( ! defined( $constant ) ) {
-				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.VariableConstantNameFound -- These are the names cache plugins read (DONOTCACHEPAGE and its siblings); they cannot carry a prefix.
-				define( $constant, true );
+				define( $constant, true ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.VariableConstantNameFound -- The cache plugins' own "do not cache this page" constants, named as they read them.
 			}
 		}
 		if ( headers_sent() ) {
@@ -178,6 +177,24 @@ final class Shell {
 		if ( headers_sent() ) {
 			return;
 		}
+		header( 'Content-Security-Policy: ' . $this->csp( $context ) );
+		// On a token page the address *is* the credential, and a same-origin
+		// Referer would write it into the access log of every request the
+		// page makes.
+		header( 'Referrer-Policy: ' . ( 'public' === $context ? 'no-referrer' : 'strict-origin-when-cross-origin' ) );
+		header( 'X-Content-Type-Options: nosniff' );
+		header( 'X-Frame-Options: SAMEORIGIN' );
+		header( 'Permissions-Policy: camera=(), geolocation=(), payment=(self), microphone=(self)' );
+		header( 'X-Robots-Tag: noindex, nofollow' );
+	}
+
+	/**
+	 * The Content-Security-Policy a shell page is sent with.
+	 *
+	 * @param string $context app|public.
+	 * @return string
+	 */
+	public function csp( string $context ): string {
 		/**
 		 * Extra CSP sources per directive (payment gateways, storage buckets, embed providers).
 		 *
@@ -204,7 +221,11 @@ final class Shell {
 			'connect-src'     => array_merge( array( "'self'" ), (array) ( $extra['connect-src'] ?? array() ) ),
 			'media-src'       => array( "'self'", 'blob:' ),
 			'worker-src'      => array( "'self'", 'blob:' ),
-			'frame-src'       => array_merge( array( "'self'" ), (array) ( $extra['frame-src'] ?? array() ) ),
+			// Embeds are pages on other sites shown in a frame — YouTube,
+			// Loom, Figma — checked for whether they may be framed when they
+			// are added. With only 'self' the browser blocked every one
+			// (G-0476). Secure addresses only; nothing else is framed.
+			'frame-src'       => array_merge( array( "'self'" ), $this->plugin->module_active( 'embeds' ) ? array( 'https:' ) : array(), (array) ( $extra['frame-src'] ?? array() ) ),
 			'frame-ancestors' => array( "'self'" ),
 			'form-action'     => array_merge( array( "'self'" ), (array) ( $extra['form-action'] ?? array() ) ),
 			'base-uri'        => array( "'self'" ),
@@ -214,15 +235,7 @@ final class Shell {
 		foreach ( $directives as $name => $sources ) {
 			$csp[] = $name . ' ' . implode( ' ', array_unique( array_map( 'strval', $sources ) ) );
 		}
-		header( 'Content-Security-Policy: ' . implode( '; ', $csp ) );
-		// On a token page the address *is* the credential, and a same-origin
-		// Referer would write it into the access log of every request the
-		// page makes.
-		header( 'Referrer-Policy: ' . ( 'public' === $context ? 'no-referrer' : 'strict-origin-when-cross-origin' ) );
-		header( 'X-Content-Type-Options: nosniff' );
-		header( 'X-Frame-Options: SAMEORIGIN' );
-		header( 'Permissions-Policy: camera=(), geolocation=(), payment=(self), microphone=(self)' );
-		header( 'X-Robots-Tag: noindex, nofollow' );
+		return implode( '; ', $csp );
 	}
 
 	/**
@@ -260,7 +273,10 @@ final class Shell {
 		$name     = (string) $settings->get( 'workspace', 'name', get_bloginfo( 'name' ) );
 		$branding = (array) ( in_array( 'branding', $settings->modules(), true ) ? $settings->all( 'branding' ) : array() );
 		$accent   = sanitize_hex_color( (string) ( $branding['accent'] ?? '' ) );
-		$icon     = (string) ( $branding['favicon'] ?? ( $branding['logo'] ?? '' ) );
+		// The favicon, or the logo when there is none. Settings fill an
+		// unset favicon with '' rather than null, so "??" never reached the
+		// logo (F-0344).
+		$icon = '' !== trim( (string) ( $branding['favicon'] ?? '' ) ) ? (string) $branding['favicon'] : (string) ( $branding['logo'] ?? '' );
 		// A manifest without icons is not installable, so the plugin ships
 		// two of its own. A workspace that has uploaded its mark leads with
 		// that, and the defaults stay behind it for the sizes browsers
@@ -305,7 +321,21 @@ final class Shell {
 	public static function service_worker(): string {
 		$cache = wp_json_encode( 'cliezoo-' . CLIEZOO_VERSION );
 		$build = wp_json_encode( CLIEZOO_URL . 'build/' );
+		/**
+		 * Scripts an add-on runs in the service worker (Cliezoo Pro's push
+		 * notifications). Only this site's own addresses are taken.
+		 *
+		 * @param string[] $scripts Script addresses.
+		 */
+		$own     = (string) wp_parse_url( home_url(), PHP_URL_HOST );
+		$scripts = array_values(
+			array_filter(
+				array_map( 'esc_url_raw', (array) apply_filters( 'cliezoo_service_worker_scripts', array() ) ),
+				static fn( string $url ): bool => '' !== $url && wp_parse_url( $url, PHP_URL_HOST ) === $own
+			)
+		);
 		return "// Cliezoo service worker: static build files only, never data.\n"
+			. ( $scripts ? 'importScripts(' . implode( ', ', array_map( static fn( string $url ): string => (string) wp_json_encode( $url, JSON_UNESCAPED_SLASHES ), $scripts ) ) . ");\n" : '' )
 			. "const CACHE = {$cache};\n"
 			. "const BUILD = {$build};\n"
 			. "self.addEventListener('install', function () { self.skipWaiting(); });\n"

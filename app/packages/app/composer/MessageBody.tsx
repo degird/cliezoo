@@ -7,18 +7,11 @@
  * list. A comment written before the composer existed is plain text and is
  * shown as the text it is.
  */
-import { useMemo } from 'react';
-import DOMPurify from 'dompurify';
 import { cx } from '@cliezoo/ui';
+import { SafeHtml } from '../SafeHtml';
 import { isHtml } from './markdown';
 
-// A link in a message opens elsewhere and cannot reach back into the app.
-DOMPurify.addHook( 'afterSanitizeAttributes', ( node ) => {
-	if ( 'A' === node.tagName ) {
-		node.setAttribute( 'target', '_blank' );
-		node.setAttribute( 'rel', 'noopener noreferrer' );
-	}
-} );
+const ATTRS = [ 'href', 'target', 'rel', 'start', 'data-mention', 'data-id' ];
 
 const TAGS = [
 	'p',
@@ -29,6 +22,7 @@ const TAGS = [
 	'i',
 	's',
 	'del',
+	'u',
 	'code',
 	'pre',
 	'blockquote',
@@ -61,44 +55,68 @@ const PROSE = cx(
 	'[&_[data-mention]]:rounded [&_[data-mention]]:bg-accent-subtle [&_[data-mention]]:px-1 [&_[data-mention]]:font-medium [&_[data-mention]]:text-accent-fg'
 );
 
+/**
+ * A body's pictures given the addresses the record signed for them, and
+ * any other address taken off: a picture is never fetched from somewhere a
+ * writer chose.
+ *
+ * @param body     HTML.
+ * @param pictures File uid => signed address.
+ */
+export function withPictures(
+	body: string,
+	pictures: Record< string, string >
+): string {
+	return body
+		.replace( /(<img\b[^>]*?)\ssrc="[^"]*"/gi, '$1' )
+		.replace(
+			/<img\b([^>]*?)data-file="([0-9A-HJKMNP-TV-Z]{26})"/gi,
+			( match, before: string, uid: string ) =>
+				pictures[ uid ]
+					? `<img${ before }src="${ pictures[ uid ]
+							.replace( /&/g, '&amp;' )
+							.replace( /"/g, '&quot;' ) }" data-file="${ uid }"`
+					: match
+		);
+}
+
 export function MessageBody( {
 	body,
 	className,
+	pictures,
 }: {
 	body: string;
 	className?: string;
+	/** Signed addresses of the record's own pictures (C-0327). */
+	pictures?: Record< string, string >;
 } ) {
-	const html = useMemo(
-		() =>
-			isHtml( body )
-				? DOMPurify.sanitize( body, {
-						ALLOWED_TAGS: TAGS,
-						ALLOWED_ATTR: [
-							'href',
-							'target',
-							'rel',
-							'start',
-							'data-mention',
-							'data-id',
-						],
-					} )
-				: null,
-		[ body ]
-	);
-
-	if ( null === html ) {
+	if ( ! isHtml( body ) ) {
 		return (
 			<p className={ cx( 'whitespace-pre-wrap', PROSE, className ) }>
 				{ body }
 			</p>
 		);
 	}
+	if ( pictures ) {
+		return (
+			<SafeHtml
+				html={ withPictures( body, pictures ) }
+				tags={ [ ...TAGS, 'img' ] }
+				attrs={ [ ...ATTRS, 'src', 'alt', 'data-file' ] }
+				className={ cx(
+					PROSE,
+					'[&_img]:max-w-full [&_img]:rounded',
+					className
+				) }
+			/>
+		);
+	}
 	return (
-		<div
+		<SafeHtml
+			html={ body }
+			tags={ TAGS }
+			attrs={ ATTRS }
 			className={ cx( PROSE, className ) }
-			// Cleaned above with the same list of tags the server keeps.
-
-			dangerouslySetInnerHTML={ { __html: html } }
 		/>
 	);
 }

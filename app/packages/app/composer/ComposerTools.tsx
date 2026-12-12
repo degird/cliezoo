@@ -165,8 +165,9 @@ interface GifFile {
 /**
  * A GIF from the computer, or one already in the workspace.
  *
- * What is offered needs nobody else's service: the GIFs people keep, and
- * the ones the team has already sent.
+ * Searching a GIF library is somebody else's service, so it is Pro's,
+ * in this panel's slot. What Free offers needs nobody else: the
+ * GIFs people keep, and the ones the team has already sent.
  *
  * @param root0         Props.
  * @param root0.onFile  Called with a chosen file from the computer.
@@ -222,6 +223,16 @@ export function GifPanel( {
 						onFile( chosen );
 						onClose?.();
 					}
+				} }
+			/>
+			<Slot
+				name="composer.gif"
+				variant="row"
+				props={ {
+					onFile: ( file: File ) => {
+						onFile( file );
+						onClose?.();
+					},
 				} }
 			/>
 			<h4 className="text-xs font-medium text-subtle">
@@ -510,6 +521,7 @@ export function SavedRepliesPanel( {
 													reply.name
 												),
 												{
+													timeout: 0,
 													action: {
 														label: __(
 															'Undo',

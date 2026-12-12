@@ -84,12 +84,27 @@ final class AuthService {
 	 * @throws ActionError When locked out.
 	 */
 	private function guard( string $login ): void {
-		$ip = Request::ip();
-		if ( RateLimiter::blocked( 'login-ip:' . $ip, self::MAX_IP_FAILURES ) || RateLimiter::blocked( 'login-acct:' . strtolower( $login ), self::MAX_ACCOUNT_FAILURES ) ) {
-			$wait = max( RateLimiter::retry_after( 'login-ip:' . $ip ), RateLimiter::retry_after( 'login-acct:' . strtolower( $login ) ) );
+		$ip  = Request::ip();
+		$who = self::account_key( $login );
+		if ( RateLimiter::blocked( 'login-ip:' . $ip, self::MAX_IP_FAILURES ) || RateLimiter::blocked( 'login-acct:' . $who, self::MAX_ACCOUNT_FAILURES ) ) {
+			$wait = max( RateLimiter::retry_after( 'login-ip:' . $ip ), RateLimiter::retry_after( 'login-acct:' . $who ) );
 			/* translators: %d: minutes. */
 			throw ActionError::rate_limited( sprintf( __( 'Too many attempts. Please try again in %d minutes.', 'cliezoo' ), max( 1, (int) ceil( $wait / 60 ) ) ), $wait );
 		}
+	}
+
+	/**
+	 * Which account a login names, the same whichever way it is typed. Kept
+	 * by the words typed, "ada" and "ada@example.com" were two accounts to
+	 * the lockout, with two sets of tries and two back-off ladders (G-0292).
+	 * A login that names nobody keeps its own words.
+	 *
+	 * @param string $login Login name or email.
+	 * @return string
+	 */
+	private static function account_key( string $login ): string {
+		$user = is_email( $login ) ? get_user_by( 'email', $login ) : get_user_by( 'login', $login );
+		return $user ? 'user:' . (int) $user->ID : strtolower( $login );
 	}
 
 	/**
@@ -100,13 +115,14 @@ final class AuthService {
 	 */
 	private function failed( string $login ): void {
 		RateLimiter::hit( 'login-ip:' . Request::ip(), self::MAX_IP_FAILURES, self::WINDOW );
-		$account = 'login-acct:' . strtolower( $login );
+		$who     = self::account_key( $login );
+		$account = 'login-acct:' . $who;
 		RateLimiter::hit( $account, self::MAX_ACCOUNT_FAILURES, self::WINDOW );
 		// guard() refuses from the MAX-th failure on, so that failure starts the lockout.
 		if ( RateLimiter::count( $account ) === self::MAX_ACCOUNT_FAILURES ) {
 			// Each new lockout within a day doubles the wait: 15 min, 30 min, 1 h … up to 24 h (§31.3).
-			RateLimiter::hit( 'login-lockouts:' . strtolower( $login ), PHP_INT_MAX, DAY_IN_SECONDS );
-			$lockouts = RateLimiter::count( 'login-lockouts:' . strtolower( $login ) );
+			RateLimiter::hit( 'login-lockouts:' . $who, PHP_INT_MAX, DAY_IN_SECONDS );
+			$lockouts = RateLimiter::count( 'login-lockouts:' . $who );
 			$seconds  = (int) min( DAY_IN_SECONDS, self::WINDOW * ( 2 ** min( 7, $lockouts - 1 ) ) );
 			RateLimiter::lock( $account, self::MAX_ACCOUNT_FAILURES, $seconds );
 			do_action(
@@ -144,16 +160,96 @@ final class AuthService {
 			$this->failed( $login );
 			throw $this->invalid();
 		}
-		RateLimiter::clear( 'login-acct:' . strtolower( $login ) );
-		if ( $this->two_factor_enabled( (int) $user->ID ) ) {
-			$challenge = $this->issue_token( (int) $user->ID, '2fa_challenge', 300, array( 'remember' => $remember ) );
+		RateLimiter::clear( 'login-acct:' . self::account_key( $login ) );
+		return $this->sign_in_user( (int) $user->ID, $remember );
+	}
+
+	/**
+	 * The WordPress login form keeps the same rules as the app's sign-in:
+	 * the same tries before a lockout, and a member with a second step
+	 * takes it. Without this, /wp-login.php signed such a member in with
+	 * the password alone, and guessing there was unlimited (G-0470).
+	 *
+	 * @param \WP_User|\WP_Error|null $user     What sign-in found so far.
+	 * @param string                  $username What was typed.
+	 * @return \WP_User|\WP_Error|null
+	 */
+	public function wp_login_form( $user, $username ) {
+		// Only the form itself: the app's own sign-in calls the same
+		// WordPress check and applies these rules there.
+		if ( 'wp-login.php' !== ( $GLOBALS['pagenow'] ?? '' ) || '' === (string) $username ) {
+			return $user;
+		}
+		$login = trim( sanitize_text_field( (string) $username ) );
+		try {
+			$this->guard( $login );
+		} catch ( ActionError $error ) {
+			return new \WP_Error( 'cliezoo_locked', $error->getMessage() );
+		}
+		if ( ! $user instanceof \WP_User ) {
+			if ( is_wp_error( $user ) ) {
+				$this->failed( $login );
+			}
+			return $user;
+		}
+		$member  = $this->plugin->get( Members::class )->member_for( (int) $user->ID );
+		$roles   = (array) $this->plugin->settings()->get( 'security', 'require_2fa_roles', array() );
+		$stepped = $this->two_factor_enabled( (int) $user->ID )
+			|| ( $member && in_array( (string) $member['role'], $roles, true ) && $this->plugin->get( Passkeys::class )->count( (int) $user->ID ) > 0 );
+		if ( $member && $stepped ) {
+			return new \WP_Error(
+				'cliezoo_use_app_sign_in',
+				sprintf(
+					/* translators: %s: the app's sign-in address. */
+					__( 'This account uses two-step verification. Sign in at %s.', 'cliezoo' ),
+					esc_url( trailingslashit( (string) apply_filters( 'cliezoo_app_url', home_url( '/dash/' ) ) ) . 'login' )
+				)
+			);
+		}
+		RateLimiter::clear( 'login-acct:' . self::account_key( $login ) );
+		return $user;
+	}
+
+	/**
+	 * Signs in somebody another way has already vouched for (a password
+	 * here, or an add-on's single sign-on): the second step when they have
+	 * one, otherwise the session.
+	 *
+	 * @param int  $user_id  User.
+	 * @param bool $remember Keep them signed in.
+	 * @return array<string, mixed> The session, or two_factor_required with its challenge.
+	 */
+	public function sign_in_user( int $user_id, bool $remember ): array {
+		if ( $this->two_factor_enabled( $user_id ) ) {
+			$challenge = $this->issue_token( $user_id, '2fa_challenge', 300, array( 'remember' => $remember ) );
 			return array(
 				'two_factor_required' => true,
 				'challenge'           => $challenge,
-				'passkeys'            => $this->plugin->get( Passkeys::class )->count( (int) $user->ID ) > 0,
+				'passkeys'            => $this->plugin->get( Passkeys::class )->count( $user_id ) > 0,
 			);
 		}
-		return $this->start_session( (int) $user->ID, $remember );
+		$this->passkey_must_be_used( $user_id );
+		return $this->start_session( $user_id, $remember );
+	}
+
+	/**
+	 * A role that requires a second step counts a passkey as one, so an
+	 * account whose only second step is a passkey signs in with it, not
+	 * with a password or a link alone (G-0369).
+	 *
+	 * @param int $user_id User.
+	 * @return void
+	 * @throws ActionError When the passkey is the way in.
+	 */
+	private function passkey_must_be_used( int $user_id ): void {
+		$roles = (array) $this->plugin->settings()->get( 'security', 'require_2fa_roles', array() );
+		if ( array() === $roles || 0 === $this->plugin->get( Passkeys::class )->count( $user_id ) ) {
+			return;
+		}
+		$member = $this->plugin->get( Members::class )->member_for( $user_id );
+		if ( $member && in_array( (string) $member['role'], $roles, true ) ) {
+			throw new ActionError( 'cliezoo_use_passkey', __( 'This account signs in with its passkey. Choose "Sign in with a passkey".', 'cliezoo' ), 401 );
+		}
 	}
 
 	/**
@@ -315,7 +411,7 @@ final class AuthService {
 		}
 		$user   = is_email( $email ) ? get_user_by( 'email', $email ) : false;
 		$member = $user ? $this->plugin->get( Members::class )->member_for( (int) $user->ID ) : null;
-		if ( $user && $member && 'active' === $member['status'] ) {
+		if ( $user && $member && 'active' === $member['status'] && $this->reset_allowed( $user ) ) {
 			$token = $this->issue_token( (int) $user->ID, 'reset', HOUR_IN_SECONDS );
 			$this->plugin->get( Mailer::class )->send_template(
 				'password_reset',
@@ -335,6 +431,24 @@ final class AuthService {
 	}
 
 	/**
+	 * Whether WordPress (and the security plugins that hook into it) lets
+	 * this account ask for a reset: the same hooks core's own "Lost your
+	 * password?" runs. A refusal still answers as if an email went out, so
+	 * nobody learns which accounts exist.
+	 *
+	 * @param \WP_User $user The account.
+	 * @return bool
+	 */
+	private function reset_allowed( \WP_User $user ): bool {
+		$errors = new \WP_Error();
+		do_action( 'lostpassword_post', $errors, $user ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- The WordPress core hook, on purpose.
+		if ( $errors->has_errors() ) {
+			return false;
+		}
+		return true === apply_filters( 'allow_password_reset', true, (int) $user->ID ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- The WordPress core filter, on purpose.
+	}
+
+	/**
 	 * Sets a new password from a reset link.
 	 *
 	 * @param string $token    Token.
@@ -348,11 +462,22 @@ final class AuthService {
 			throw new ActionError( 'cliezoo_link_expired', __( 'This reset link has expired or was already used.', 'cliezoo' ), 401 );
 		}
 		$this->check_password_policy( $password );
-		$this->mark_used( $row );
 		$user = get_userdata( (int) $row['user_id'] );
 		if ( ! $user ) {
 			throw ActionError::not_found();
 		}
+		// WordPress's own checks on a new password, as its reset screen runs
+		// them, so a security plugin can refuse it here too.
+		$allowed = apply_filters( 'allow_password_reset', true, (int) $user->ID ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- The WordPress core filter, on purpose.
+		if ( true !== $allowed ) {
+			throw new ActionError( 'cliezoo_reset_not_allowed', is_wp_error( $allowed ) ? $allowed->get_error_message() : __( 'Password reset is not allowed for this account.', 'cliezoo' ), 403 );
+		}
+		$errors = new \WP_Error();
+		do_action( 'validate_password_reset', $errors, $user ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- The WordPress core hook, on purpose.
+		if ( $errors->has_errors() ) {
+			throw ActionError::validation( $errors->get_error_message() );
+		}
+		$this->mark_used( $row );
 		reset_password( $user, $password );
 		$this->plugin->get( Sessions::class )->destroy_all( (int) $user->ID );
 		do_action( 'cliezoo_audit', 'password_reset', array(), 'success', (int) $user->ID );
@@ -661,8 +786,8 @@ final class AuthService {
 	 */
 	public function email_changed( int $user_id, string $old_email, string $new_email ): void {
 		global $wpdb;
-		$tokens = esc_sql( $this->plugin->entities()->get( 'auth_tokens' )->table() );
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table from code.
+		$tokens = $this->plugin->entities()->get( 'auth_tokens' )->table();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table from code.
 		$wpdb->query( $wpdb->prepare( "DELETE FROM {$tokens} WHERE user_id = %d AND type IN ('magic','reset','email_otp','2fa_challenge','email_verify') AND used_at IS NULL", $user_id ) );
 		$new_email = sanitize_email( $new_email );
 		if ( '' === $new_email ) {
@@ -683,7 +808,9 @@ final class AuthService {
 			$new_email,
 			array(
 				'recipient_name' => $name,
-				'url'            => add_query_arg( 'token', rawurlencode( $token ), rest_url( 'cliezoo/v1/auth/verify-email' ) ),
+				// A Continue page: only its button spends the link, so a mail
+				// scanner opening it does not (G-0283).
+				'url'            => self::verify_page( $token, $client ),
 				'is_client'      => $client,
 			),
 			$meta
@@ -709,6 +836,17 @@ final class AuthService {
 			),
 			'success'
 		);
+	}
+
+	/**
+	 * The page that confirms a new email address when its button is pressed.
+	 *
+	 * @param string $token  The link's token.
+	 * @param bool   $client Whether the person signs in to the portal.
+	 * @return string
+	 */
+	public static function verify_page( string $token, bool $client ): string {
+		return trailingslashit( (string) apply_filters( 'cliezoo_app_url', home_url( '/dash/' ), $client ? 'client' : '' ) ) . 'auth/verify-email/' . rawurlencode( $token );
 	}
 
 	/**
@@ -848,8 +986,8 @@ final class AuthService {
 			$user_id = (int) $member['user_id'];
 		}
 		global $wpdb;
-		$table = esc_sql( $this->plugin->entities()->get( 'audit_log' )->table() );
-		$rows  = (array) $wpdb->get_results( $wpdb->prepare( "SELECT event, status, ip, user_agent, created_at FROM {$table} WHERE user_id = %d AND event IN ('login','login_failed','logout') ORDER BY id DESC LIMIT %d", $user_id, (int) ( $in['limit'] ?? 20 ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table from code.
+		$table = $this->plugin->entities()->get( 'audit_log' )->table();
+		$rows  = (array) $wpdb->get_results( $wpdb->prepare( "SELECT event, status, ip, user_agent, created_at FROM {$table} WHERE user_id = %d AND event IN ('login','login_failed','logout') ORDER BY id DESC LIMIT %d", $user_id, (int) ( $in['limit'] ?? 20 ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table from code.
 		return array_map(
 			static fn( array $row ): array => array(
 				'event'      => (string) $row['event'],
@@ -935,7 +1073,7 @@ final class AuthService {
 	 */
 	public function purge_expired_tokens(): void {
 		global $wpdb;
-		$table = esc_sql( $this->plugin->entities()->get( 'auth_tokens' )->table() );
-		$wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE expires_at < %s", gmdate( 'Y-m-d H:i:s', time() - DAY_IN_SECONDS ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table from code.
+		$table = $this->plugin->entities()->get( 'auth_tokens' )->table();
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE expires_at < %s", gmdate( 'Y-m-d H:i:s', time() - DAY_IN_SECONDS ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table from code.
 	}
 }

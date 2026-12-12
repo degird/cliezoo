@@ -154,7 +154,7 @@ final class Smtp {
 			throw ActionError::validation( __( 'Fill in the mail server first.', 'cliezoo' ) );
 		}
 		if ( ! class_exists( \PHPMailer\PHPMailer\SMTP::class ) ) {
-			require_once ABSPATH . 'wp-includes/PHPMailer/SMTP.php';
+			require_once ABSPATH . WPINC . '/PHPMailer/SMTP.php';
 		}
 		$smtp           = new \PHPMailer\PHPMailer\SMTP();
 		$smtp->do_debug = 0; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- PHPMailer's own property.
@@ -200,6 +200,16 @@ final class Smtp {
 			$smtp->quit();
 			$smtp->close();
 		}
+	}
+
+	/**
+	 * Whether a password is stored that can no longer be opened.
+	 *
+	 * @return bool
+	 */
+	public function password_unreadable(): bool {
+		$kept = (string) ( $this->plugin->settings()->all( 'email' )['smtp_pass'] ?? '' );
+		return $this->on() && '' !== $kept && null === $this->plugin->get( Vault::class )->decrypt( $kept, 'smtp_pass' );
 	}
 
 	/**

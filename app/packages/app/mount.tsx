@@ -1,6 +1,6 @@
 /**
- * Mounts the app into #cliezoo-root once every deferred bundle (the plugin's
- * own and any add-on's) has registered.
+ * Mounts the app into #cliezoo-root once every deferred bundle (Free, Pro,
+ * add-ons) has registered.
  */
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';

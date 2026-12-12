@@ -92,7 +92,7 @@ export default function ClientsScreen() {
 							}
 						>
 							{ __(
-								'A client is the company or person you do the work for. Their contacts and files hang off one.',
+								'A client is the company or person you do the work for. Everything else — projects, files, invoices — hangs off one.',
 								'cliezoo'
 							) }
 						</EmptyState>

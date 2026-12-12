@@ -1,16 +1,33 @@
 /**
  * Core routes, navigation and commands. Feature modules register theirs in
- * app/modules/{module}/index.ts (and add-ons through window.cliezoo.app).
+ * app/modules/{module}/index.ts (and Cliezoo Pro through window.cliezoo.app).
  */
 import { __ } from '@wordpress/i18n';
-import { BellRing, Home, Inbox, Settings, UserRound } from 'lucide-react';
+import {
+	BellRing,
+	Home,
+	Inbox,
+	Settings,
+	Crown,
+	UserRound,
+} from 'lucide-react';
 import {
 	registerCommand,
 	registerNavItems,
 	registerRoutes,
 	registerWidget,
 } from '../packages/app/registry';
-import { setThemePreference } from '@cliezoo/data';
+import { setThemePreference, type Boot } from '@cliezoo/data';
+
+/**
+ * Whether the Upgrade page is offered: to the team, while Pro is not on.
+ * Not tied to the badges, which an admin may hide while the page stays.
+ *
+ * @param boot The boot payload.
+ */
+export function upgradeOffered( boot: Boot ): boolean {
+	return 'staff' === boot.user?.kind && ! boot.pro?.active;
+}
 
 export function registerCore(): void {
 	registerRoutes( [
@@ -60,12 +77,30 @@ export function registerCore(): void {
 				import( /* webpackChunkName: "setup" */ './screens/Setup' ),
 		},
 		{
+			path: '/upgrade',
+			title: __( 'Cliezoo Pro', 'cliezoo' ),
+			// Stays with the badges off, for the team, while Pro is not on (G-0338).
+			visible: upgradeOffered,
+			component: () =>
+				import( /* webpackChunkName: "upgrade" */ './screens/Upgrade' ),
+		},
+		{
 			path: '/login',
 			title: __( 'Sign in', 'cliezoo' ),
 			audience: 'guest',
 			layout: 'bare',
 			component: () =>
 				import( /* webpackChunkName: "auth" */ './screens/auth/Login' ),
+		},
+		{
+			path: '/auth/verify-email/$token',
+			title: __( 'Confirm your email address', 'cliezoo' ),
+			audience: 'guest',
+			layout: 'bare',
+			component: () =>
+				import(
+					/* webpackChunkName: "auth" */ './screens/auth/VerifyEmailContinue'
+				),
 		},
 		{
 			path: '/auth/reset',
@@ -119,6 +154,17 @@ export function registerCore(): void {
 				).then( ( m ) => ( { default: m.SettingsIndex } ) ),
 		},
 		{
+			// An AI answer finished in the background (its notification
+			// opens it).
+			path: '/ai/answers/$uid',
+			title: __( 'AI answer', 'cliezoo' ),
+			audience: 'staff',
+			component: () =>
+				import(
+					/* webpackChunkName: "ai-answer" */ './screens/AiAnswer'
+				),
+		},
+		{
 			path: '/settings/$section',
 			title: __( 'Settings', 'cliezoo' ),
 			component: () =>
@@ -138,6 +184,10 @@ export function registerCore(): void {
 			order: 1,
 			audience: 'all',
 			mobile: true,
+			// A client whose studio switched the home page off goes
+			// straight to the first thing that is on (D-0252).
+			visible: ( boot ) =>
+				! boot.user?.client || false !== boot.portal?.home,
 		},
 		{
 			id: 'inbox',
@@ -166,6 +216,15 @@ export function registerCore(): void {
 			group: 'settings',
 			order: 90,
 			audience: 'client',
+		},
+		{
+			id: 'upgrade',
+			label: __( 'Cliezoo Pro', 'cliezoo' ),
+			to: '/upgrade',
+			icon: Crown,
+			group: 'settings',
+			order: 98,
+			visible: upgradeOffered,
 		},
 		{
 			id: 'settings',

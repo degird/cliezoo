@@ -101,29 +101,29 @@ final class EntityAction extends Action {
 				/* translators: %s: plural record type. */
 				return sprintf( __( 'List %s', 'cliezoo' ), $plural );
 			case 'get':
-				/* translators: %s: record type. */
-				return sprintf( __( 'Get a %s', 'cliezoo' ), $singular );
+				/* translators: %s: record type, with "a" or "an" before it. */
+				return sprintf( __( 'Get %s', 'cliezoo' ), self::a( $singular ) );
 			case 'create':
-				/* translators: %s: record type. */
-				return sprintf( __( 'Create a %s', 'cliezoo' ), $singular );
+				/* translators: %s: record type, with "a" or "an" before it. */
+				return sprintf( __( 'Create %s', 'cliezoo' ), self::a( $singular ) );
 			case 'update':
-				/* translators: %s: record type. */
-				return sprintf( __( 'Update a %s', 'cliezoo' ), $singular );
+				/* translators: %s: record type, with "a" or "an" before it. */
+				return sprintf( __( 'Update %s', 'cliezoo' ), self::a( $singular ) );
 			case 'trash':
-				/* translators: %s: record type. */
-				return sprintf( __( 'Move a %s to the trash', 'cliezoo' ), $singular );
+				/* translators: %s: record type, with "a" or "an" before it. */
+				return sprintf( __( 'Move %s to the trash', 'cliezoo' ), self::a( $singular ) );
 			case 'archive':
-				/* translators: %s: record type. */
-				return sprintf( __( 'Archive a %s', 'cliezoo' ), $singular );
+				/* translators: %s: record type, with "a" or "an" before it. */
+				return sprintf( __( 'Archive %s', 'cliezoo' ), self::a( $singular ) );
 			case 'unarchive':
-				/* translators: %s: record type. */
-				return sprintf( __( 'Unarchive a %s', 'cliezoo' ), $singular );
+				/* translators: %s: record type, with "a" or "an" before it. */
+				return sprintf( __( 'Unarchive %s', 'cliezoo' ), self::a( $singular ) );
 			case 'restore':
-				/* translators: %s: record type. */
-				return sprintf( __( 'Restore a %s from the trash', 'cliezoo' ), $singular );
+				/* translators: %s: record type, with "a" or "an" before it. */
+				return sprintf( __( 'Restore %s from the trash', 'cliezoo' ), self::a( $singular ) );
 			case 'purge':
-				/* translators: %s: record type. */
-				return sprintf( __( 'Permanently delete a %s', 'cliezoo' ), $singular );
+				/* translators: %s: record type, with "a" or "an" before it. */
+				return sprintf( __( 'Permanently delete %s', 'cliezoo' ), self::a( $singular ) );
 			case 'empty_trash':
 				/* translators: %s: plural record type. */
 				return sprintf( __( 'Empty the trash of %s', 'cliezoo' ), $plural );
@@ -131,6 +131,20 @@ final class EntityAction extends Action {
 				/* translators: %s: plural record type. */
 				return sprintf( __( 'Bulk update %s', 'cliezoo' ), $plural );
 		}
+	}
+
+	/**
+	 * A record type with its article: "a client", "an invoice".
+	 *
+	 * @param string $what Record type.
+	 * @return string
+	 */
+	private static function a( string $what ): string {
+		return preg_match( '/^[aeiou]/i', $what )
+			/* translators: %s: a record type that starts with a vowel sound. */
+			? sprintf( __( 'an %s', 'cliezoo' ), $what )
+			/* translators: %s: a record type. */
+			: sprintf( __( 'a %s', 'cliezoo' ), $what );
 	}
 
 	/**
@@ -290,6 +304,11 @@ final class EntityAction extends Action {
 				if ( 'purge' === (string) ( $input['operation'] ?? '' ) ) {
 					return $actor->is_admin() || $actor->is_system();
 				}
+				// Writing to many people in the studio's name is sending email,
+				// not looking: a read-only member could mail every client.
+				if ( 'send' === (string) ( $input['operation'] ?? '' ) ) {
+					return self::may_send( $actor ) && $policy->can( $actor, Policy::VIEW, $this->entity );
+				}
 				return $policy->can( $actor, Policy::VIEW, $this->entity );
 			default:
 				// Row-level checks happen in the service (unknown rows answer "not found").
@@ -403,6 +422,16 @@ final class EntityAction extends Action {
 	}
 
 	/**
+	 * Whether somebody may write to people in the studio's name.
+	 *
+	 * @param Actor $actor Who.
+	 * @return bool
+	 */
+	private static function may_send( Actor $actor ): bool {
+		return $actor->is_system() || ( $actor->is_staff() && $actor->can_write() && ( $actor->is_admin() || $actor->allows( 'email_send' ) || $actor->allows( 'email_bulk' ) ) );
+	}
+
+	/**
 	 * One message to everybody who was ticked.
 	 *
 	 * The message goes to the address each record keeps, through the
@@ -418,6 +447,9 @@ final class EntityAction extends Action {
 	 * @throws ActionError When there is no subject or nothing to say.
 	 */
 	private function bulk_send( EntityService $service, Actor $actor, array $input ): array {
+		if ( ! self::may_send( $actor ) ) {
+			throw ActionError::forbidden();
+		}
 		$done    = array();
 		$failed  = array();
 		$subject = trim( (string) ( $input['subject'] ?? '' ) );
@@ -436,8 +468,11 @@ final class EntityAction extends Action {
 				}
 				// Each one addressed by name: {{name}} and {{first_name}} are
 				// this recipient's, so one message reads as written to them.
-				$name  = trim( (string) ( $row[ $this->entity->title_field ] ?? '' ) );
-				$first = '' !== $name ? (string) strtok( $name, ' ' ) : '';
+				$name = trim( (string) ( $row[ $this->entity->title_field ] ?? '' ) );
+				// The name they go by, when they gave one: "Majo", not the
+				// first word of "María José García López" (G-0327).
+				$known = trim( (string) ( $row['preferred_name'] ?? '' ) );
+				$first = '' !== $known ? $known : ( '' !== $name ? (string) strtok( $name, ' ' ) : '' );
 				$merge = array(
 					'{{name}}'       => $name,
 					'{{first_name}}' => $first,

@@ -6,16 +6,10 @@
 import { Suspense, lazy, useMemo, type ComponentType } from 'react';
 import { __ } from '@wordpress/i18n';
 import { useSession } from '@cliezoo/data';
-import { Alert, Skeleton, cx } from '@cliezoo/ui';
+import { Alert, Skeleton } from '@cliezoo/ui';
 import { applies, registry, type WidgetDef } from '../packages/app/registry';
 import { useRegistry } from '../packages/app/slot';
 import { ErrorBoundary } from './ErrorBoundary';
-
-const SPANS: Record< NonNullable< WidgetDef[ 'size' ] >, string > = {
-	sm: '',
-	md: 'md:col-span-2',
-	lg: 'md:col-span-2 xl:col-span-3',
-};
 
 const components = new Map< string, ComponentType >();
 
@@ -42,7 +36,7 @@ export function useWidgets(
 		const hidden = boot.prefs?.nav_hidden ?? [];
 		// The server decides which cards this person may have (module on or
 		// off, role, permission) and in which order; the browser supplies
-		// what each one looks like. An add-on's card is
+		// what each one looks like. An add-on's card (Cliezoo Pro's) is
 		// declared on the server too, through `cliezoo_register_widgets`;
 		// one registered only in the browser is never shown.
 		const declared = boot.widgets ?? [];
@@ -73,19 +67,23 @@ export function useWidgets(
 	}, [ boot, place ] );
 }
 
+/**
+ * Home's cards, one under another in its sidebar. A card's size is for
+ * the dashboard's grid; here each has the sidebar's width.
+ *
+ * @param root0         Props.
+ * @param root0.widgets The cards.
+ */
 export function Widgets( { widgets }: { widgets: WidgetDef[] } ) {
 	return (
-		<div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+		<div className="grid grid-cols-1 content-start gap-4">
 			{ widgets.map( ( widget ) => {
 				const Component = widgetComponent( widget );
 				return (
 					<section
 						key={ widget.id }
 						aria-labelledby={ `widget-${ widget.id }` }
-						className={ cx(
-							'rounded-lg border border-line bg-raised p-4',
-							SPANS[ widget.size ?? 'sm' ]
-						) }
+						className="rounded-lg border border-line bg-raised p-4"
 					>
 						<h2
 							id={ `widget-${ widget.id }` }

@@ -30,7 +30,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * before, each number opening the records behind it (cliezoo.md §6.3).
  *
  * Everyone can have as many dashboards as they like, each their own;
- * sharing them and setting one for a role is not offered.
+ * sharing them and setting one for a role is Pro.
  */
 final class DashboardModule extends BaseModule {
 
@@ -48,7 +48,6 @@ final class DashboardModule extends BaseModule {
 		'tasks'          => 'md',
 		'overdue-tasks'  => 'sm',
 		'month-on-month' => 'md',
-		'health'         => 'sm',
 		'open-requests'  => 'sm',
 		'unread'         => 'sm',
 		'recent-items'   => 'md',
@@ -103,7 +102,6 @@ final class DashboardModule extends BaseModule {
 	 */
 	public function register( Plugin $plugin ): void {
 		$plugin->container()->set( Metrics::class, static fn(): Metrics => new Metrics( $plugin ) );
-		$plugin->container()->set( Health::class, static fn(): Health => new Health( $plugin ) );
 		$plugin->container()->set( Recents::class, static fn(): Recents => new Recents( $plugin ) );
 
 		// Each dashboard is its owner's, and holds only what a dashboard can.
@@ -173,7 +171,6 @@ final class DashboardModule extends BaseModule {
 			'tasks'          => __( 'Tasks', 'cliezoo' ),
 			'overdue-tasks'  => __( 'Overdue tasks', 'cliezoo' ),
 			'month-on-month' => __( 'This month and last', 'cliezoo' ),
-			'health'         => __( 'Business health', 'cliezoo' ),
 			'open-requests'  => __( 'Open requests', 'cliezoo' ),
 			'unread'         => __( 'Unread conversations', 'cliezoo' ),
 			'recent-items'   => __( 'Recently opened', 'cliezoo' ),
@@ -189,9 +186,6 @@ final class DashboardModule extends BaseModule {
 			'pipeline'      => 'deals',
 			'waiting'       => 'documents',
 			'hours'         => 'time',
-			// The score is made of overdue invoices, margin, overdue tasks and
-			// pipeline cover, none of which this plugin measures.
-			'health'        => 'invoices',
 		);
 		$out    = array();
 		$order  = 10;
@@ -222,7 +216,7 @@ final class DashboardModule extends BaseModule {
 			array(
 				'widget'   => 'counters',
 				'size'     => 'lg',
-				'settings' => array( 'metrics' => array( 'clients.active', 'clients.new', 'leads.new', 'leads.worth', 'members.team' ) ),
+				'settings' => array( 'metrics' => array( 'clients.active', 'projects.active', 'tasks.open', 'tasks.overdue', 'tasks.done', 'clients.new' ) ),
 			),
 			array(
 				'widget' => 'revenue',
@@ -387,16 +381,6 @@ final class DashboardModule extends BaseModule {
 				)
 				->rest( 'GET', '/dashboard/catalog' )
 				->readonly()
-		);
-
-		$registry->add(
-			Op::make( 'dashboard.health', __( 'Business health', 'cliezoo' ) )
-				->describe( __( 'The business health score, part by part, each explained; parts that cannot be measured yet say what would measure them.', 'cliezoo' ) )
-				->allow( $staff )
-				->run( static fn( Actor $actor ): array => $plugin->get( Health::class )->business( $actor ) )
-				->rest( 'GET', '/dashboard/health' )
-				->readonly()
-				->with( array( 'mcp' => 'read' ) )
 		);
 
 		$registry->add(

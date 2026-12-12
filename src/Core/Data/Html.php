@@ -52,11 +52,13 @@ final class Html {
 		$out['img']   = array_merge(
 			$common,
 			array(
-				'src'    => true,
-				'alt'    => true,
-				'width'  => true,
-				'height' => true,
-				'title'  => true,
+				'src'       => true,
+				'alt'       => true,
+				'width'     => true,
+				'height'    => true,
+				'title'     => true,
+				// A picture put on the record, by its file (C-0327).
+				'data-file' => true,
 			)
 		);
 		$out['td']    = array_merge(
@@ -85,6 +87,9 @@ final class Html {
 	 * @return string
 	 */
 	public static function clean( string $html ): string {
+		// A script's or a style's words go with it: kses takes the tags
+		// away and leaves "alert(1)" standing in the text.
+		$html  = (string) preg_replace( '#<(script|style)\b[^>]*>.*?</\1\s*>#is', '', $html );
 		$clean = wp_kses( $html, self::allowed(), array( 'http', 'https', 'mailto', 'tel' ) );
 		// Only checkbox inputs survive (task lists).
 		$clean = (string) preg_replace( '/<input(?![^>]*type="checkbox")[^>]*>/i', '', $clean );

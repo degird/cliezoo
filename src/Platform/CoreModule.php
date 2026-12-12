@@ -372,8 +372,23 @@ final class CoreModule extends BaseModule {
 				if ( is_admin() || ! is_user_logged_in() || ! self::is_cliezoo_request() ) {
 					return $locale;
 				}
-				$mine = get_user_locale();
-				return '' !== $mine ? $mine : $locale;
+				// The person's own choice first, then the workspace's language,
+				// then the site's (B-0237). get_user_locale() answers with the
+				// site's when the person chose nothing, which hid the second.
+				$mine = (string) get_user_meta( get_current_user_id(), 'locale', true );
+				if ( '' !== $mine ) {
+					return $mine;
+				}
+				// Read as saved: this runs while WordPress is still choosing
+				// the language, before init, and the settings' schemas carry
+				// translated labels — registering them here loaded Cliezoo's
+				// translations too early on every request, and in whatever
+				// language was current then.
+				$workspace = (string) cliezoo()->settings()->stored( 'workspace', 'language', '' );
+				if ( '' !== $workspace && ( 'en_US' === $workspace || in_array( $workspace, get_available_languages(), true ) ) ) {
+					return $workspace;
+				}
+				return $locale;
 			},
 			20
 		);
@@ -388,6 +403,7 @@ final class CoreModule extends BaseModule {
 		$container->get( Jobs::class )->hooks();
 		$container->get( SafeMode::class )->hooks();
 		add_action( 'cliezoo_migrated', array( \Cliezoo\Core\Installer::class, 'add_capabilities' ) );
+		add_action( 'cliezoo_migrated', array( \Cliezoo\Core\Installer::class, 'autoload_hot_options' ) );
 		// After an install, an upgrade or a restore, no counter may be behind
 		// the numbers already in use (Blueprint §31.4).
 		add_action( 'cliezoo_migrated', static fn() => $container->get( Numbering::class )->repair_all( $plugin->entities() ), 20 );
@@ -543,14 +559,17 @@ final class CoreModule extends BaseModule {
 					),
 					'default' => array(),
 				),
+				// At least one: with none, counting working days never found one
+				// and a delivery date landed ten years out (E-0117).
 				'working_days'             => array(
-					'type'    => 'array',
-					'items'   => array(
+					'type'     => 'array',
+					'minItems' => 1,
+					'items'    => array(
 						'type'    => 'integer',
 						'minimum' => 0,
 						'maximum' => 6,
 					),
-					'default' => array( 1, 2, 3, 4, 5 ),
+					'default'  => array( 1, 2, 3, 4, 5 ),
 				),
 				'address'                  => array(
 					'type'       => 'object',
@@ -608,54 +627,54 @@ final class CoreModule extends BaseModule {
 		$settings->register(
 			'branding',
 			array(
-				'logo'                => $string( '', 500 ),
-				'logo_dark'           => $string( '', 500 ),
-				'favicon'             => $string( '', 500 ),
-				'logoAlt'             => $string(),
-				'tagline'             => $string( '', 120 ),
-				'accent'              => $colour( '#0458FB' ),
-				'accent_dark'         => $colour( '' ),
+				'logo'                    => $string( '', 500 ),
+				'logo_dark'               => $string( '', 500 ),
+				'favicon'                 => $string( '', 500 ),
+				'logoAlt'                 => $string(),
+				'tagline'                 => $string( '', 120 ),
+				'accent'                  => $colour( '#0458FB' ),
+				'accent_dark'             => $colour( '' ),
 				// Only typefaces shipped inside the plugin: WordPress.org
 				// plugins may not load fonts from another server.
-				'font'                => array(
+				'font'                    => array(
 					'type'    => 'string',
-					'enum'    => array( 'inter', 'system' ),
+					'enum'    => array( 'inter', 'system', 'open-sans', 'roboto', 'google-sans', 'roboto-mono', 'rubik', 'jetbrains-mono', 'montserrat', 'arimo', 'dm-sans' ),
 					'default' => 'inter',
 				),
 				// The theme tokens (cliezoo.md §6.37): navigation (the top
 				// bar and the phone's bottom bar) and the sidebar, each with
 				// a dark-mode version. Empty means the house style.
-				'nav_text'            => $colour( '' ),
-				'nav_accent'          => $colour( '' ),
-				'sidebar_bg'          => $colour( '' ),
-				'sidebar_text'        => $colour( '' ),
-				'sidebar_accent'      => $colour( '' ),
-				'nav_text_dark'       => $colour( '' ),
-				'nav_accent_dark'     => $colour( '' ),
-				'sidebar_bg_dark'     => $colour( '' ),
-				'sidebar_text_dark'   => $colour( '' ),
-				'sidebar_accent_dark' => $colour( '' ),
-				'radius'              => array(
+				'nav_text'                => $colour( '' ),
+				'nav_accent'              => $colour( '' ),
+				'sidebar_bg'              => $colour( '' ),
+				'sidebar_text'            => $colour( '' ),
+				'sidebar_accent'          => $colour( '' ),
+				'nav_text_dark'           => $colour( '' ),
+				'nav_accent_dark'         => $colour( '' ),
+				'sidebar_bg_dark'         => $colour( '' ),
+				'sidebar_text_dark'       => $colour( '' ),
+				'sidebar_accent_dark'     => $colour( '' ),
+				'radius'                  => array(
 					'type'    => 'string',
 					'enum'    => array( 'none', 'sm', 'md', 'lg' ),
 					'default' => 'md',
 				),
-				'density'             => array(
+				'density'                 => array(
 					'type'    => 'string',
 					'enum'    => array( 'comfortable', 'compact' ),
 					'default' => 'comfortable',
 				),
 				// "plain" is the preset called None. The named presets are
 				// CSS gradients in tokens.css, so nothing is fetched.
-				'background'          => array(
+				'background'              => array(
 					'type'    => 'string',
 					'enum'    => array( 'plain', 'soft', 'mesh', 'image', 'soft_rose', 'flare', 'vivid', 'aragon', 'sunset', 'cheer_up', 'deja_vu', 'dark_night' ),
 					'default' => 'plain',
 				),
-				'sign_in_image'       => $string( '', 500 ),
-				'sign_in_title'       => $string( '', 120 ),
-				'sign_in_text'        => $string( '', 300 ),
-				'sign_in_side'        => array(
+				'sign_in_image'           => $string( '', 500 ),
+				'sign_in_title'           => $string( '', 120 ),
+				'sign_in_text'            => $string( '', 300 ),
+				'sign_in_side'            => array(
 					'type'    => 'string',
 					'enum'    => array( 'none', 'start', 'end' ),
 					'default' => 'none',
@@ -663,14 +682,21 @@ final class CoreModule extends BaseModule {
 				// The sign-in page designer: where the form sits and its own
 				// colours. The "Powered by" credit is the workspace's one
 				// global switch (workspace.powered_by), not a second one here.
-				'sign_in_position'    => array(
+				'sign_in_position'        => array(
 					'type'    => 'string',
 					'enum'    => array( 'center', 'start', 'end' ),
 					'default' => 'center',
 				),
-				'sign_in_bg'          => $colour( '' ),
-				'sign_in_accent'      => $colour( '' ),
-				'sign_in_text_color'  => $colour( '' ),
+				'sign_in_bg'              => $colour( '' ),
+				'sign_in_accent'          => $colour( '' ),
+				'sign_in_text_color'      => $colour( '' ),
+				// The look of what is emailed: the mailer read these, and
+				// nothing could set them, so a signature never printed
+				// (D-0350). The signature is plain text, escaped where it
+				// is drawn.
+				'email_text_color'        => $colour( '#0F172A' ),
+				'email_signature_enabled' => $bool( true ),
+				'email_signature'         => $string( '', 1000 ),
 			)
 		);
 	}

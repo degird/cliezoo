@@ -6,9 +6,9 @@
  * lies. Everything a document can hold has a case here, and that is the whole
  * reason the engine keeps a closed list of block types.
  */
-import { useId, type CSSProperties } from 'react';
+import { Fragment, useId, type ComponentType, type CSSProperties } from 'react';
 import { __, _n, sprintf } from '@wordpress/i18n';
-import { formatDate, formatMoney } from '@cliezoo/data';
+import { formatDate, formatMoney, safeHref, safeSrc } from '@cliezoo/data';
 import { RichDoc, type RichNode } from './RichDoc';
 
 export type Block = Record< string, unknown > & { type: string };
@@ -192,10 +192,10 @@ function Away( {
 	return (
 		<p className="mt-4 rounded border border-line p-3 text-sm">
 			<a
-				href={ url }
+				href={ safeHref( url ) }
 				rel="noreferrer noopener"
 				target="_blank"
-				className="font-medium text-accent underline"
+				className="font-medium text-accent-fg underline"
 			>
 				{ '' === title ? url : title }
 			</a>
@@ -295,6 +295,13 @@ export function blockParts(
 }
 
 /**
+ * Which group of alternatives a row is one of.
+ *
+ * @param row The row.
+ */
+const groupOf = ( row: Row ): string => String( row.group ?? 'default' );
+
+/**
  * The rows of a priced block that count, as the client has it now: the
  * optional ones they put in, and of alternatives the one they chose.
  *
@@ -313,8 +320,19 @@ export function pickedRows( block: Block, picks?: number[] ): number[] {
 			);
 	}
 	if ( block.choose_one ) {
-		const chosen = rows.findIndex( ( row ) => !! row.chosen );
-		return rows.length ? [ Math.max( 0, chosen ) ] : [];
+		// One in each group of alternatives (Documents::counted_rows): the
+		// one chosen, or until then the first.
+		const picked = new Map< string, number >();
+		rows.forEach( ( row, at ) => {
+			const was = picked.get( groupOf( row ) );
+			if (
+				undefined === was ||
+				( !! row.chosen && ! rows[ was ].chosen )
+			) {
+				picked.set( groupOf( row ), at );
+			}
+		} );
+		return [ ...picked.values() ].sort( ( a, b ) => a - b );
 	}
 	return rows
 		.map( ( row, at ) => ( row.optional && ! row.chosen ? -1 : at ) )
@@ -322,29 +340,65 @@ export function pickedRows( block: Block, picks?: number[] ): number[] {
 }
 
 /**
+ * What is said above alternatives.
+ *
+ * @param choosing Whether the client is choosing now.
+ * @param sets     How many sets of alternatives there are.
+ */
+function choiceNote( choosing: boolean, sets: number ): string {
+	if ( ! choosing ) {
+		return __( 'One of these.', 'cliezoo' );
+	}
+	return sets > 1
+		? __( 'Choose one from each set.', 'cliezoo' )
+		: __( 'Choose one of these.', 'cliezoo' );
+}
+
+/**
  * A priced block: a table, and — while the client is deciding — the extras
  * they can put in and the alternatives they choose between.
  *
- * @param root0        Props.
- * @param root0.block  The block.
- * @param root0.money  Its currency.
- * @param root0.picks  The rows chosen, by position.
- * @param root0.onPick Told when the client changes them; none, and it is read-only.
+ * @param root0          Props.
+ * @param root0.block    The block.
+ * @param root0.money    Its currency.
+ * @param root0.picks    The rows chosen, by position.
+ * @param root0.onPick   Told when the client changes them; none, and it is read-only.
+ * @param root0.amounts
+ * @param root0.onAmount
+ * @param root0.Quantity
  */
 function Pricing( {
-	block,
+	block: given,
 	money,
 	picks,
 	onPick,
+	amounts,
+	onAmount,
+	Quantity,
 }: {
 	block: Block;
 	money: string;
 	picks?: number[];
 	onPick?: ( rows: number[] ) => void;
+	amounts?: Record< number, number >;
+	onAmount?: ( row: number, quantity: number ) => void;
+	Quantity?: ComponentType< QuantityProps >;
 } ) {
 	const group = useId();
+	// The quantities the client changed, where they may.
+	const block = amounts
+		? {
+				...given,
+				rows: ( ( given.rows ?? [] ) as Row[] ).map( ( row, at ) =>
+					undefined === amounts[ at ]
+						? row
+						: { ...row, quantity: amounts[ at ] }
+				),
+			}
+		: given;
 	const rows = ( block.rows ?? [] ) as Row[];
 	const one = !! block.choose_one;
+	const sets = new Set( rows.map( groupOf ) ).size;
 	const counted = pickedRows( block, picks );
 	const parts = blockParts( block, counted );
 	const choosing =
@@ -354,7 +408,15 @@ function Pricing( {
 			return;
 		}
 		if ( one ) {
-			onPick( [ at ] );
+			// The pick in its own group changes; the others stay.
+			onPick(
+				[
+					...counted.filter(
+						( n ) => groupOf( rows[ n ] ) !== groupOf( rows[ at ] )
+					),
+					at,
+				].sort( ( a, b ) => a - b )
+			);
 			return;
 		}
 		const now = counted.filter( ( n ) => rows[ n ].optional );
@@ -368,9 +430,7 @@ function Pricing( {
 		<section className="mt-6">
 			{ one && (
 				<p className="mb-2 text-sm text-muted">
-					{ choosing
-						? __( 'Choose one of these.', 'cliezoo' )
-						: __( 'One of these.', 'cliezoo' ) }
+					{ choiceNote( choosing, sets ) }
 				</p>
 			) }
 			<table className="w-full text-sm">
@@ -395,47 +455,101 @@ function Pricing( {
 						const title = String( row.title ?? '' );
 						const pickable = choosing && ( one || !! row.optional );
 						const inIt = counted.includes( at );
+						// Where there are several sets of alternatives, each
+						// is named above its first line.
+						const named =
+							one &&
+							sets > 1 &&
+							( 0 === at ||
+								groupOf( rows[ at - 1 ] ) !== groupOf( row ) );
 						return (
-							<tr
-								key={ at }
-								className="border-b border-line last:border-b-0"
-							>
-								<td className="py-1.5">
-									{ pickable ? (
-										<span className="flex items-center gap-2">
-											<input
-												id={ `${ group }-${ at }` }
-												type={
-													one ? 'radio' : 'checkbox'
+							<Fragment key={ at }>
+								{ named && (
+									<tr>
+										<th
+											scope="rowgroup"
+											colSpan={ 3 }
+											className="pt-3 text-start text-xs font-semibold text-fg"
+										>
+											{ groupOf( row ) }
+										</th>
+									</tr>
+								) }
+								<tr className="border-b border-line last:border-b-0">
+									<td className="py-1.5">
+										{ pickable ? (
+											<span className="flex items-center gap-2">
+												<input
+													id={ `${ group }-${ at }` }
+													type={
+														one
+															? 'radio'
+															: 'checkbox'
+													}
+													name={
+														one
+															? `${ group }-${ groupOf(
+																	row
+																) }`
+															: undefined
+													}
+													checked={ inIt }
+													onChange={ () =>
+														toggle( at )
+													}
+												/>
+												<label
+													htmlFor={ `${ group }-${ at }` }
+												>
+													{ title }
+												</label>
+											</span>
+										) : (
+											title
+										) }
+										{ !! row.optional && ! pickable && (
+											<span className="ms-2 text-xs text-muted">
+												{ inIt
+													? __(
+															'included',
+															'cliezoo'
+														)
+													: __(
+															'optional',
+															'cliezoo'
+														) }
+											</span>
+										) }
+									</td>
+									<td className="py-1.5 text-end tabular-nums">
+										{ Quantity && onAmount ? (
+											<Quantity
+												row={
+													(
+														( given.rows ??
+															[] ) as Row[]
+													 )[ at ]
 												}
-												name={ one ? group : undefined }
-												checked={ inIt }
-												onChange={ () => toggle( at ) }
+												value={ Number(
+													row.quantity ?? 1
+												) }
+												label={ title }
+												onChange={ ( quantity ) =>
+													onAmount( at, quantity )
+												}
 											/>
-											<label
-												htmlFor={ `${ group }-${ at }` }
-											>
-												{ title }
-											</label>
-										</span>
-									) : (
-										title
-									) }
-									{ !! row.optional && ! pickable && (
-										<span className="ms-2 text-xs text-muted">
-											{ inIt
-												? __( 'included', 'cliezoo' )
-												: __( 'optional', 'cliezoo' ) }
-										</span>
-									) }
-								</td>
-								<td className="py-1.5 text-end tabular-nums">
-									{ String( row.quantity ?? 1 ) }
-								</td>
-								<td className="py-1.5 text-end tabular-nums">
-									{ formatMoney( lineTotal( row ), money ) }
-								</td>
-							</tr>
+										) : (
+											String( row.quantity ?? 1 )
+										) }
+									</td>
+									<td className="py-1.5 text-end tabular-nums">
+										{ formatMoney(
+											lineTotal( row ),
+											money
+										) }
+									</td>
+								</tr>
+							</Fragment>
 						);
 					} ) }
 				</tbody>
@@ -515,6 +629,16 @@ export function signatureHeading( block: Block ): string {
 	return base;
 }
 
+/** What draws a priced row's quantity where the client may change it (an add-on's). */
+export interface QuantityProps {
+	/** The row as it was sent. */
+	row: Record< string, unknown >;
+	value: number;
+	/** What the row is, for the input's name. */
+	label: string;
+	onChange: ( quantity: number ) => void;
+}
+
 type DrawnProps = {
 	block: Block;
 	money: string;
@@ -522,6 +646,10 @@ type DrawnProps = {
 	picks?: number[];
 	/** For a priced block the client is deciding on. */
 	onPick?: ( rows: number[] ) => void;
+	/** For a priced block: the quantities the client changed, by row. */
+	amounts?: Record< number, number >;
+	onAmount?: ( row: number, quantity: number ) => void;
+	Quantity?: ComponentType< QuantityProps >;
 	/** What a band names, where the block was not given it when read. */
 	facts?: Facts;
 };
@@ -538,7 +666,16 @@ export function Drawn( props: DrawnProps ) {
 	);
 }
 
-function DrawnBlock( { block, money, picks, onPick, facts }: DrawnProps ) {
+function DrawnBlock( {
+	block,
+	money,
+	picks,
+	onPick,
+	facts,
+	amounts,
+	onAmount,
+	Quantity,
+}: DrawnProps ) {
 	const text = String( block.text ?? '' );
 	const look = textLook( block.style as Look | undefined );
 
@@ -547,6 +684,8 @@ function DrawnBlock( { block, money, picks, onPick, facts }: DrawnProps ) {
 			<h2
 				className="mt-6 text-xl font-semibold text-fg first:mt-0"
 				style={ look }
+				// Where a section starts, for a page that counts time read.
+				data-section=""
 			>
 				{ text }
 			</h2>
@@ -563,6 +702,39 @@ function DrawnBlock( { block, money, picks, onPick, facts }: DrawnProps ) {
 			>
 				{ text }
 			</p>
+		);
+	}
+	if ( 'field' === block.type ) {
+		const label = String( block.label ?? '' );
+		if ( 'checkbox' === block.kind ) {
+			return (
+				<p className="mt-3 text-sm text-fg">
+					<span aria-hidden="true" className="me-2 font-mono">
+						{ true === block.value ? '[x]' : '[ ]' }
+					</span>
+					{ label }
+					<span className="sr-only">
+						{ true === block.value
+							? __( '(ticked)', 'cliezoo' )
+							: __( '(not ticked)', 'cliezoo' ) }
+					</span>
+				</p>
+			);
+		}
+		const given = undefined !== block.value && '' !== String( block.value );
+		return (
+			<div className="mt-3">
+				<p className="text-xs text-muted">{ label }</p>
+				<p
+					className={
+						given
+							? 'text-sm font-semibold text-fg'
+							: 'border-b border-line-strong pb-4 text-sm'
+					}
+				>
+					{ given ? String( block.value ) : '' }
+				</p>
+			</div>
 		);
 	}
 	if ( 'band' === block.type ) {
@@ -610,12 +782,12 @@ function DrawnBlock( { block, money, picks, onPick, facts }: DrawnProps ) {
 			</header>
 		);
 	}
-	if ( 'image' === block.type && block.url ) {
+	if ( 'image' === block.type && safeSrc( block.url ) ) {
 		return (
 			<figure className="mt-4">
 				{  }
 				<img
-					src={ String( block.url ) }
+					src={ safeSrc( block.url ) }
 					alt={ String( block.caption ?? '' ) }
 					className="w-full rounded"
 				/>
@@ -646,6 +818,9 @@ function DrawnBlock( { block, money, picks, onPick, facts }: DrawnProps ) {
 				money={ money }
 				picks={ picks }
 				onPick={ onPick }
+				amounts={ amounts }
+				onAmount={ onAmount }
+				Quantity={ Quantity }
 			/>
 		);
 	}

@@ -145,7 +145,10 @@ final class AuditLog {
 		add_action(
 			'cliezoo_after_action',
 			static function ( string $name, Actor $actor ) use ( $plugin, $log ): void {
-				if ( ! \Cliezoo\Platform\Auth\ApiAccess::is_api_request() ) {
+				// An agent on the local connection reaches the same tools as
+				// abilities through WP-CLI, with no password in sight, and
+				// left nothing here (G-0564).
+				if ( ! \Cliezoo\Platform\Auth\ApiAccess::is_api_request() && 'ability' !== $actor->channel ) {
 					return;
 				}
 				$action = $plugin->actions()->get( $name );
@@ -259,7 +262,9 @@ final class AuditLog {
 				'ip'          => Request::ip(),
 				'user_agent'  => Request::user_agent(),
 				'meta'        => $meta ? wp_json_encode( Logger::redact( $meta ) ) : null,
-			)
+			),
+			null,
+			false
 		);
 	}
 
@@ -310,11 +315,17 @@ final class AuditLog {
 		if ( ! empty( $filter['member_id'] ) ) {
 			$query->where( 't.member_id = %d', array( (int) $filter['member_id'] ) );
 		}
+		// A day asked for is the studio's day, from its first moment to its
+		// last, in the UTC the log is kept in. Read as UTC days, an evening's
+		// entries west of Greenwich fell on the next day (E-0204).
+		$day = static fn( string $said ): bool => 1 === preg_match( '/^\d{4}-\d{2}-\d{2}$/', $said );
 		if ( ! empty( $filter['from'] ) ) {
-			$query->where( 't.created_at >= %s', array( gmdate( 'Y-m-d H:i:s', (int) strtotime( (string) $filter['from'] ) ) ) );
+			$from = (string) $filter['from'];
+			$query->where( 't.created_at >= %s', array( $day( $from ) ? get_gmt_from_date( $from . ' 00:00:00' ) : gmdate( 'Y-m-d H:i:s', (int) strtotime( $from ) ) ) );
 		}
 		if ( ! empty( $filter['to'] ) ) {
-			$query->where( 't.created_at <= %s', array( gmdate( 'Y-m-d 23:59:59', (int) strtotime( (string) $filter['to'] ) ) ) );
+			$to = (string) $filter['to'];
+			$query->where( 't.created_at <= %s', array( $day( $to ) ? get_gmt_from_date( $to . ' 23:59:59' ) : gmdate( 'Y-m-d 23:59:59', (int) strtotime( $to ) ) ) );
 		}
 		$result  = $repo->list( $query, null );
 		$members = ( new Repository( $this->plugin->entities()->get( 'members' ), $this->plugin->entities() ) )->refs( array_column( $result['rows'], 'member_id' ) );

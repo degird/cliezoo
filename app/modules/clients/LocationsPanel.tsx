@@ -132,7 +132,7 @@ export function LocationsPanel( {
 							addLabel={ __( 'Add one', 'cliezoo' ) }
 						>
 							{ __(
-								'No address yet.',
+								'No address yet. Invoices and deliveries use these.',
 								'cliezoo'
 							) }
 						</RailEmpty>

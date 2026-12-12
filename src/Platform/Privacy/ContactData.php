@@ -66,7 +66,27 @@ final class ContactData {
 		if ( '' === $email || ! $this->plugin->entities()->has( 'contacts' ) ) {
 			return array();
 		}
-		return $this->plugin->service( 'contacts' )->repository()->where( array( 'email' => $email ), 'id', 50, true );
+		$found = $this->plugin->service( 'contacts' )->repository()->where( array( 'email' => $email ), 'id', 50, true );
+		// An address kept among a contact's other addresses is theirs too
+		// (G-0380): found by a text match, then checked properly.
+		global $wpdb;
+		$table = $this->plugin->entities()->get( 'contacts' )->table();
+		$more  = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter
+			$wpdb->prepare(
+				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name from the entity registry.
+				"SELECT * FROM {$table} WHERE emails LIKE %s LIMIT 50",
+				'%' . $wpdb->esc_like( $email ) . '%'
+			),
+			ARRAY_A
+		);
+		$have = array_map( 'intval', array_column( $found, 'id' ) );
+		foreach ( $more as $row ) {
+			$listed = array_map( static fn( $one ): string => strtolower( is_array( $one ) ? (string) ( $one['email'] ?? $one['address'] ?? '' ) : (string) $one ), (array) json_decode( (string) $row['emails'], true ) );
+			if ( in_array( strtolower( $email ), $listed, true ) && ! in_array( (int) $row['id'], $have, true ) ) {
+				$found[] = $row;
+			}
+		}
+		return $found;
 	}
 
 	/**
@@ -95,27 +115,29 @@ final class ContactData {
 			foreach ( $contacts as $contact ) {
 				$items[] = $this->contact_item( $contact );
 			}
-			foreach ( $this->files( $this->members( $contacts ), 0, 500 ) as $file ) {
-				$items[] = array(
-					'group_id'    => 'cliezoo-contact-files',
-					'group_label' => __( 'Files you uploaded', 'cliezoo' ),
-					'item_id'     => 'file-' . $file['uid'],
-					'data'        => array(
-						array(
-							'name'  => __( 'Name', 'cliezoo' ),
-							'value' => (string) $file['name'],
-						),
-						array(
-							'name'  => __( 'Size (bytes)', 'cliezoo' ),
-							'value' => (string) (int) $file['size'],
-						),
-						array(
-							'name'  => __( 'Uploaded', 'cliezoo' ),
-							'value' => (string) $file['created_at'],
-						),
+		}
+		// Files page like messages: a first page alone stopped at 500 (G-0380).
+		$files = $this->files( $this->members( $contacts ), ( $page - 1 ) * self::PAGE, self::PAGE );
+		foreach ( $files as $file ) {
+			$items[] = array(
+				'group_id'    => 'cliezoo-contact-files',
+				'group_label' => __( 'Files you uploaded', 'cliezoo' ),
+				'item_id'     => 'file-' . $file['uid'],
+				'data'        => array(
+					array(
+						'name'  => __( 'Name', 'cliezoo' ),
+						'value' => (string) $file['name'],
 					),
-				);
-			}
+					array(
+						'name'  => __( 'Size (bytes)', 'cliezoo' ),
+						'value' => (string) (int) $file['size'],
+					),
+					array(
+						'name'  => __( 'Uploaded', 'cliezoo' ),
+						'value' => (string) $file['created_at'],
+					),
+				),
+			);
 		}
 		$messages = $this->messages( $this->members( $contacts ), ( $page - 1 ) * self::PAGE );
 		foreach ( $messages as $row ) {
@@ -137,7 +159,7 @@ final class ContactData {
 		}
 		return array(
 			'data' => $items,
-			'done' => count( $messages ) < self::PAGE,
+			'done' => count( $messages ) < self::PAGE && count( $files ) < self::PAGE,
 		);
 	}
 
@@ -232,8 +254,9 @@ final class ContactData {
 		$written = $this->messages( $members, 0, true );
 		if ( $written ) {
 			global $wpdb;
-			$table = esc_sql( $this->plugin->entities()->get( 'comments' )->table() );
+			$table = $this->plugin->entities()->get( 'comments' )->table();
 			$ids   = array_map( 'intval', array_column( $written, 'id' ) );
+			// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
 			$wpdb->query(
 				$wpdb->prepare(
 					"UPDATE {$table} SET body = %s, files = NULL, mentioned = NULL WHERE id IN (" . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Placeholders built above.
@@ -247,14 +270,36 @@ final class ContactData {
 		if ( $done ) {
 			$system = Actor::system( 'privacy' );
 			$files  = $this->plugin->service( 'files' );
-			foreach ( $this->files( $members, 0, self::PAGE ) as $file ) {
-				try {
-					$files->trash_row( $system, $file );
-					$removed = true;
-				} catch ( \Throwable $error ) {
-					unset( $error );
-					$retained = true;
+			// Every file, a page at a time: only the first page went, and the
+			// contact was then renamed, so the next run could not find it and
+			// the rest were never trashed (G-0380). One that cannot be trashed
+			// is stepped over, not tried for ever.
+			$kept = 0;
+			for ( $round = 0; $round < 20; $round++ ) {
+				$page = $this->files( $members, $kept, self::PAGE );
+				foreach ( $page as $file ) {
+					try {
+						$files->trash_row( $system, $file );
+						$removed = true;
+					} catch ( \Throwable $error ) {
+						unset( $error );
+						$retained = true;
+						++$kept;
+					}
 				}
+				if ( count( $page ) < self::PAGE ) {
+					break;
+				}
+			}
+			// Too many for one request: the contact stays findable, and the
+			// eraser is asked again.
+			if ( $this->files( $members, $kept, 1 ) ) {
+				return array(
+					'items_removed'  => $removed,
+					'items_retained' => $retained,
+					'messages'       => $messages,
+					'done'           => false,
+				);
 			}
 			$repo = $this->plugin->service( 'contacts' )->repository();
 			foreach ( $contacts as $contact ) {
@@ -283,6 +328,7 @@ final class ContactData {
 					$this->plugin->get( \Cliezoo\Platform\Search\Search::class )->index( $entity, (array) $repo->find( (int) $contact['id'] ) );
 				}
 			}
+			PrivacyModule::erased( $email, 'contacts', count( $contacts ) );
 			$retained   = true;
 			$messages[] = __( 'The contact record was anonymised rather than deleted, because invoices, projects and signed documents refer to it. Files this person uploaded were moved to the trash and are deleted for good when the trash is emptied.', 'cliezoo' );
 		}
@@ -307,7 +353,7 @@ final class ContactData {
 		if ( ! $members || ! $this->plugin->entities()->has( 'comments' ) ) {
 			return array();
 		}
-		$table = esc_sql( $this->plugin->entities()->get( 'comments' )->table() );
+		$table = $this->plugin->entities()->get( 'comments' )->table();
 		$in    = implode( ',', array_fill( 0, count( $members ), '%d' ) );
 		$left  = $remaining ? ' AND body NOT LIKE %s' : '';
 		$args  = $members;
@@ -333,9 +379,9 @@ final class ContactData {
 		if ( ! $members || ! $this->plugin->entities()->has( 'files' ) ) {
 			return array();
 		}
-		$table = esc_sql( $this->plugin->entities()->get( 'files' )->table() );
+		$table = $this->plugin->entities()->get( 'files' )->table();
 		$in    = implode( ',', array_fill( 0, count( $members ), '%d' ) );
-		// phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber,WordPress.DB.PreparedSQL.NotPrepared -- Placeholders built above.
+		// phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Placeholders built above.
 		return (array) $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$table} WHERE created_by IN ({$in}) AND deleted_at IS NULL ORDER BY id ASC LIMIT %d OFFSET %d", array_merge( $members, array( $limit, $offset ) ) ), ARRAY_A );
 	}
 }

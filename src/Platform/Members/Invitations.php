@@ -111,6 +111,11 @@ final class Invitations {
 		if ( 'admin' === $role && ! $actor->is_admin() ) {
 			throw ActionError::forbidden();
 		}
+		// As when a role is changed: nobody but an admin hands out a team role
+		// stronger than their own, by inviting someone to it either.
+		if ( ! $checked && 'staff' === $kind && ! $actor->is_admin() && ! $actor->is_system() && ! Roles::within( $actor, $role ) ) {
+			throw ActionError::forbidden();
+		}
 
 		// An invitation someone else asked for never touches an account that
 		// exists already — not a pending colleague's, and never the team's:

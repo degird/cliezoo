@@ -10,6 +10,7 @@ import {
 	Button,
 	Checkbox,
 	ErrorState,
+	ProBadgeSlot,
 	Select,
 	Skeleton,
 	Switch,
@@ -29,7 +30,26 @@ interface Prefs {
 	work_end: string | null;
 	/** ISO days, 1 = Monday … 7 = Sunday. Empty: no working hours. */
 	work_days: number[];
+	/** Channels besides email that can send a summary (D-0325). */
+	channel_digests?: Array< {
+		channel: string;
+		label: string;
+		digest: Prefs[ 'digest' ];
+	} >;
 }
+
+/** What is saved: the channel summaries go as channel => schedule. */
+type PrefsBody = Omit< Partial< Prefs >, 'channel_digests' > & {
+	channel_digests?: Record< string, Prefs[ 'digest' ] >;
+};
+
+/** How often a summary goes. */
+const SCHEDULES = (): Array< { id: Prefs[ 'digest' ]; label: string } > => [
+	{ id: 'instant', label: __( 'Right away', 'cliezoo' ) },
+	{ id: 'hourly', label: __( 'Hourly summary', 'cliezoo' ) },
+	{ id: 'daily', label: __( 'Daily summary', 'cliezoo' ) },
+	{ id: 'weekly', label: __( 'Weekly summary', 'cliezoo' ) },
+];
 
 /** Monday first, as ISO counts them. */
 const WEEKDAYS = (): Array< [ number, string ] > => [
@@ -118,6 +138,10 @@ export default function Notifications() {
 		return <Skeleton className="h-64" />;
 	}
 	const channels = Object.entries( catalog.data.channels );
+	// A list from the server; anything else (an older answer) is none.
+	const channelDigests = Array.isArray( draft.channel_digests )
+		? draft.channel_digests
+		: [];
 	const set = ( change: Partial< Prefs > ) =>
 		setDraft( { ...draft, ...change } );
 	const toggle = ( event: string, channel: string, on: boolean ) =>
@@ -153,7 +177,7 @@ export default function Notifications() {
 		set( { work_days: Array.from( days ).sort() } );
 	};
 
-	const save = async ( body: Partial< Prefs > ) => {
+	const save = async ( body: PrefsBody ) => {
 		setBusy( true );
 		try {
 			const result = (
@@ -191,6 +215,7 @@ export default function Notifications() {
 					'cliezoo'
 				) }
 			</p>
+			<ProBadgeSlot id="settings.notifications" variant="row" />
 			<div className="mt-4 grid gap-4 sm:grid-cols-2">
 				<Select
 					label={ __( 'Preset', 'cliezoo' ) }
@@ -243,6 +268,31 @@ export default function Notifications() {
 						}
 					/>
 				) }
+				{ /* A summary for each other channel that can send one. */ }
+				{ channelDigests.map( ( one ) => (
+					<Select
+						key={ one.channel }
+						label={ sprintf(
+							/* translators: %s: a channel, such as Slack. */
+							__( '%s summary', 'cliezoo' ),
+							one.label
+						) }
+						items={ SCHEDULES() }
+						selectedKey={ one.digest }
+						onSelectionChange={ ( key ) =>
+							set( {
+								channel_digests: channelDigests.map( ( row ) =>
+									row.channel === one.channel
+										? {
+												...row,
+												digest: key as Prefs[ 'digest' ],
+											}
+										: row
+								),
+							} )
+						}
+					/>
+				) ) }
 			</div>
 			<fieldset className="mt-5">
 				<legend className="text-sm font-medium">
@@ -439,6 +489,12 @@ export default function Notifications() {
 									: undefined,
 							digest: draft.digest,
 							digest_hour: draft.digest_hour,
+							channel_digests: Object.fromEntries(
+								channelDigests.map( ( one ) => [
+									one.channel,
+									one.digest,
+								] )
+							),
 							quiet_start: draft.quiet_start,
 							quiet_end: draft.quiet_end,
 							quiet_weekends: draft.quiet_weekends,

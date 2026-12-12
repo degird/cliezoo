@@ -1,6 +1,6 @@
 <?php
 /**
- * The list of modules.
+ * The list of Free modules.
  *
  * @package Cliezoo
  */
@@ -14,12 +14,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /**
- * Instantiates every module in dependency-friendly order.
+ * Instantiates every Free module in dependency-friendly order.
  */
 final class Modules {
 
 	/**
-	 * Modules.
+	 * Free modules.
 	 *
 	 * @return Module[]
 	 */
@@ -34,17 +34,42 @@ final class Modules {
 			new \Cliezoo\Platform\Search\SearchModule(),
 			new \Cliezoo\Platform\Clients\ClientsModule(),
 			new \Cliezoo\Platform\Contacts\ContactsModule(),
+			new \Cliezoo\Platform\Portal\PortalModule(),
+			new \Cliezoo\Platform\Projects\ProjectsModule(),
 			new \Cliezoo\Platform\Files\FilesModule(),
+			new \Cliezoo\Platform\Boards\BoardsModule(),
+			new \Cliezoo\Platform\Milestones\MilestonesModule(),
+			new \Cliezoo\Platform\Conversations\ConversationsModule(),
+			new \Cliezoo\Platform\Docs\DocsModule(),
+			new \Cliezoo\Platform\Embeds\EmbedsModule(),
+			new \Cliezoo\Platform\Library\LibraryModule(),
 			new \Cliezoo\Platform\Dashboard\DashboardModule(),
 			new \Cliezoo\Platform\Leads\LeadsModule(),
+			new \Cliezoo\Platform\Deals\DealsModule(),
+			new \Cliezoo\Platform\Documents\DocumentsModule(),
+			new \Cliezoo\Platform\Forms\FormsModule(),
+			new \Cliezoo\Platform\Calendar\CalendarModule(),
+			new \Cliezoo\Platform\Data\DataModule(),
+			new \Cliezoo\Platform\Catalogue\CatalogueModule(),
+			new \Cliezoo\Platform\Invoices\InvoicesModule(),
+			new \Cliezoo\Platform\Invoices\PaymentsModule(),
+			new \Cliezoo\Platform\Gateways\GatewaysModule(),
+			new \Cliezoo\Platform\Time\TimeModule(),
+			new \Cliezoo\Platform\Reports\ReportsModule(),
 			new \Cliezoo\Infrastructure\Mail\MailModule(),
+			new \Cliezoo\Platform\Emails\EmailsModule(),
 			new \Cliezoo\Platform\Notifications\NotificationsModule(),
 			new \Cliezoo\Platform\Reminders\RemindersModule(),
 			new \Cliezoo\Infrastructure\Storage\StorageModule(),
+			new \Cliezoo\Infrastructure\Pdf\PdfModule(),
 			new \Cliezoo\Platform\Auth\AuthModule(),
 			new \Cliezoo\Platform\Privacy\PrivacyModule(),
 			new \Cliezoo\Platform\Health\HealthModule(),
 			new \Cliezoo\Platform\Setup\SetupModule(),
+			new \Cliezoo\Platform\Ai\AiModule(),
+			new \Cliezoo\Platform\Mcp\McpModule(),
+			// Last: its blocks offer what the modules above them have.
+			new \Cliezoo\Platform\Website\WebsiteModule(),
 		);
 	}
 }

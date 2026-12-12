@@ -20,7 +20,9 @@ if ( ! defined( 'ABSPATH' ) ) {
  *         'label'       => 'Invoice',
  *         'dates'       => [ 'due_date' => 'Due date', 'issue_date' => 'Issue date' ],
  *         'stop'        => [ 'paid', 'void' ],            // statuses that stop reminders
+ *         'stop_by_date' => [ 'ends_on' => [ 'void' ] ],  // a date of its own stopping on others
  *         'status'      => 'status',                      // status column
+ *         'finished'    => fn( array $row ): bool,       // done in a way no status says (a ticked task)
  *         'recipients'  => fn( array $row ): array => [ 'members' => [..], 'emails' => [ email => name ] ],
  *         'roles'       => [ 'owner' => 'Owner', 'client_contact' => 'Client contact', … ],
  *         'context'     => fn( array $row ): array => [ …template variables… ],
@@ -33,7 +35,7 @@ final class ReminderTargets {
 	/**
 	 * The keys a target may have: the ones the engine reads.
 	 */
-	public const KEYS = array( 'label', 'dates', 'stop', 'status', 'recipients', 'roles', 'context', 'timezone', 'email' );
+	public const KEYS = array( 'label', 'dates', 'stop', 'stop_by_date', 'status', 'finished', 'recipients', 'roles', 'context', 'timezone', 'email' );
 
 	/**
 	 * Targets.
@@ -80,14 +82,16 @@ final class ReminderTargets {
 			);
 		}
 		$this->targets[ $entity ] = $target + array(
-			'dates'      => array(),
-			'stop'       => array(),
-			'status'     => 'status',
-			'recipients' => null,
-			'roles'      => array(),
-			'context'    => null,
-			'timezone'   => null,
-			'email'      => 'reminder',
+			'dates'        => array(),
+			'stop'         => array(),
+			'stop_by_date' => array(),
+			'status'       => 'status',
+			'recipients'   => null,
+			'roles'        => array(),
+			'context'      => null,
+			'timezone'     => null,
+			'finished'     => null,
+			'email'        => 'reminder',
 		);
 	}
 

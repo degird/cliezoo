@@ -96,6 +96,13 @@ final class AccessService {
 		if ( '' !== $entity->project_field && ! empty( $row[ $entity->project_field ] ) && ( ! $entity->shareable || 'inherit' === ( $row['access'] ?? 'inherit' ) ) ) {
 			$members = array_merge( $members, $this->members_of( 'projects', (int) $row[ $entity->project_field ], 'project' ) );
 		}
+		// And whoever the record it sits in is shared with: the policy lets
+		// a file's folder's people open it, and the list left them out, so a
+		// private file in a folder shared with Ada read as nobody's (D-0305).
+		$via = $entity->member_via;
+		if ( 2 === count( $via ) && ! empty( $row[ $via[1] ] ) && $this->plugin->entities()->has( (string) $via[0] ) ) {
+			$members = array_merge( $members, $this->members_of( (string) $via[0], (int) $row[ $via[1] ], 'folder' ) );
+		}
 		return array(
 			'mode'         => $entity->shareable ? (string) $row['access'] : 'internal',
 			'default_role' => $entity->shareable ? (string) $row['access_role'] : 'viewer',
@@ -165,9 +172,9 @@ final class AccessService {
 		if ( ! $member_ids ) {
 			return array();
 		}
-		$table = esc_sql( $this->plugin->entities()->get( 'members' )->table() );
+		$table = $this->plugin->entities()->get( 'members' )->table();
 		$in    = implode( ',', array_fill( 0, count( $member_ids ), '%d' ) );
-		$rows  = (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, email, kind FROM {$table} WHERE id IN ({$in})", $member_ids ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Prepared above; table from the entity.
+		$rows  = (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, email, kind FROM {$table} WHERE id IN ({$in})", $member_ids ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Prepared above; table from the entity.
 		$out   = array();
 		foreach ( $rows as $row ) {
 			$out[ (int) $row['id'] ] = array(
@@ -180,8 +187,8 @@ final class AccessService {
 		// that?", and a name with nowhere to go is no answer. Asked for
 		// the people on this list only — never the whole address book.
 		if ( $this->plugin->entities()->has( 'contacts' ) ) {
-			$contacts = esc_sql( $this->plugin->entities()->get( 'contacts' )->table() );
-			$rows     = (array) $wpdb->get_results( $wpdb->prepare( "SELECT uid, member_id, portal_status FROM {$contacts} WHERE member_id IN ({$in}) AND deleted_at IS NULL", $member_ids ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Prepared above; table from the entity.
+			$contacts = $this->plugin->entities()->get( 'contacts' )->table();
+			$rows     = (array) $wpdb->get_results( $wpdb->prepare( "SELECT uid, member_id, portal_status FROM {$contacts} WHERE member_id IN ({$in}) AND deleted_at IS NULL", $member_ids ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Prepared above; table from the entity.
 			foreach ( $rows as $contact ) {
 				$member = (int) $contact['member_id'];
 				if ( isset( $out[ $member ] ) ) {
@@ -225,6 +232,11 @@ final class AccessService {
 				$lines[] = $project ? __( 'Follows the project it belongs to.', 'cliezoo' ) : __( 'Visible to the team whose role covers this area.', 'cliezoo' );
 		}
 		foreach ( $members as $member ) {
+			if ( 'folder' === $member['source'] ) {
+				/* translators: 1: person or company, 2: object role. */
+				$lines[] = sprintf( __( '%1$s has access through the folder it is in (%2$s).', 'cliezoo' ), $member['principal']['label'], $member['role'] );
+				continue;
+			}
 			$lines[] = 'project' === $member['source']
 				/* translators: 1: person or company, 2: object role. */
 				? sprintf( __( '%1$s has access as a project member (%2$s).', 'cliezoo' ), $member['principal']['label'], $member['role'] )
@@ -566,6 +578,11 @@ final class AccessService {
 			}
 			if ( $row ) {
 				$this->remove( $type, (int) $row['id'], $principal_type, $principal_id );
+				// What follows a single revoke follows this one too: the
+				// folder's subfolders were left shared when it was taken
+				// back from Settings → Access (D-0307).
+				/** This action is documented in revoke() above. */
+				do_action( 'cliezoo_access_revoked', $this->plugin->entities()->get( $type ), $row, $principal_type, $principal_id, $actor );
 				++$count;
 			}
 		}

@@ -15,7 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /**
  * Routes that are not generated from Actions (auth, public token pages,
- * webhooks, uploads). Add-ons register here so there is one API
+ * webhooks, uploads). Pro and add-ons register here so there is one API
  * namespace.
  */
 final class RouteRegistry {

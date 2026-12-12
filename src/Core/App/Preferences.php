@@ -47,21 +47,22 @@ final class Preferences {
 			),
 		);
 		return array(
-			'theme'             => array(
+			'theme'              => array(
 				'type' => 'string',
 				'enum' => array( 'light', 'dark', 'system' ),
 			),
-			'density'           => array(
+			'density'            => array(
 				'type' => 'string',
 				'enum' => array( 'comfortable', 'compact' ),
 			),
-			'sidebar_collapsed' => array( 'type' => 'boolean' ),
-			'quick_access_open' => array( 'type' => 'boolean' ),
-			'nav_hidden'        => $ids,
-			'nav_order'         => $ids,
-			'reduce_motion'     => array( 'type' => 'boolean' ),
-			'tour_done'         => array( 'type' => 'boolean' ),
-			'recent_searches'   => array(
+			'sidebar_collapsed'  => array( 'type' => 'boolean' ),
+			'quick_access_open'  => array( 'type' => 'boolean' ),
+			'nav_hidden'         => $ids,
+			'nav_order'          => $ids,
+			'nav_groups_toggled' => $ids,
+			'reduce_motion'      => array( 'type' => 'boolean' ),
+			'tour_done'          => array( 'type' => 'boolean' ),
+			'recent_searches'    => array(
 				'type'     => 'array',
 				'maxItems' => self::RECENT,
 				'items'    => array(
@@ -69,7 +70,7 @@ final class Preferences {
 					'maxLength' => 80,
 				),
 			),
-			'recent_records'    => array(
+			'recent_records'     => array(
 				'type'     => 'array',
 				'maxItems' => self::RECENT,
 				'items'    => array(
@@ -87,16 +88,17 @@ final class Preferences {
 	 */
 	public static function defaults(): array {
 		return array(
-			'theme'             => 'system',
-			'density'           => 'comfortable',
-			'sidebar_collapsed' => false,
-			'quick_access_open' => true,
-			'nav_hidden'        => array(),
-			'nav_order'         => array(),
-			'reduce_motion'     => false,
-			'tour_done'         => false,
-			'recent_searches'   => array(),
-			'recent_records'    => array(),
+			'theme'              => 'system',
+			'density'            => 'comfortable',
+			'sidebar_collapsed'  => false,
+			'quick_access_open'  => true,
+			'nav_hidden'         => array(),
+			'nav_order'          => array(),
+			'nav_groups_toggled' => array(),
+			'reduce_motion'      => false,
+			'tour_done'          => false,
+			'recent_searches'    => array(),
+			'recent_records'     => array(),
 		);
 	}
 
@@ -120,7 +122,7 @@ final class Preferences {
 	 */
 	public static function update( int $user_id, array $values ): array {
 		$prefs = array_merge( self::get( $user_id ), array_intersect_key( $values, self::defaults() ) );
-		foreach ( array( 'nav_hidden', 'nav_order' ) as $list ) {
+		foreach ( array( 'nav_hidden', 'nav_order', 'nav_groups_toggled' ) as $list ) {
 			$prefs[ $list ] = array_values( array_unique( array_map( 'strval', (array) $prefs[ $list ] ) ) );
 		}
 		// Home and Inbox are how a person finds their way back and hears

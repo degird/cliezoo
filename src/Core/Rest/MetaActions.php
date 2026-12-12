@@ -131,7 +131,13 @@ final class MetaActions {
 			);
 		}
 		foreach ( $entity->fields as $column => $field ) {
-			if ( $field->hidden || ( $field->finance && ! $actor->sees_finance() ) ) {
+			if ( ! $actor->sees_field( $entity, (string) $column, $field ) ) {
+				continue;
+			}
+			// A field that points at records this site does not keep (a
+			// catalogue item, when Cliezoo Pro is not here) is not offered:
+			// there would be nothing to pick from.
+			if ( 'ref' === $field->type && '' !== $field->ref && ! $plugin->entities()->has( $field->ref ) ) {
 				continue;
 			}
 			$fields[] = self::field( $column, $field );

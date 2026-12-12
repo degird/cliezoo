@@ -194,11 +194,13 @@ final class FilterCompiler {
 				$like = 'starts' === $op ? $like . '%' : '%' . $like . '%';
 				return array( 'ncontains' === $op ? "({$col} NOT LIKE %s OR {$col} IS NULL)" : "{$col} LIKE %s", array( $like ) );
 			case 'gt':
-				return array( "{$col} > " . $this->ph( $value ), array( $this->date_value( $type, $value, false ) ) );
+				// After a day is after the whole of it, and before it is before
+				// it starts: the other way round, the day itself was both.
+				return array( "{$col} > " . $this->ph( $value ), array( $this->date_value( $type, $value, true ) ) );
 			case 'gte':
 				return array( "{$col} >= " . $this->ph( $value ), array( $this->date_value( $type, $value, false ) ) );
 			case 'lt':
-				return array( "{$col} < " . $this->ph( $value ), array( $this->date_value( $type, $value, true ) ) );
+				return array( "{$col} < " . $this->ph( $value ), array( $this->date_value( $type, $value, false ) ) );
 			case 'lte':
 				return array( "{$col} <= " . $this->ph( $value ), array( $this->date_value( $type, $value, true ) ) );
 			case 'between':
@@ -246,7 +248,17 @@ final class FilterCompiler {
 	 */
 	private function date_value( string $type, $value, bool $end_of ) {
 		if ( 'datetime' === $type && is_string( $value ) && 1 === preg_match( '/^\d{4}-\d{2}-\d{2}$/', $value ) ) {
-			return $value . ( $end_of ? ' 23:59:59' : ' 00:00:00' );
+			// A day is the site's day: stored times are UTC, and a site six
+			// hours ahead began the 31st on the 30th. The same days the
+			// "within" presets use (DateRange).
+			try {
+				return ( new \DateTimeImmutable( $value . ( $end_of ? ' 23:59:59' : ' 00:00:00' ), wp_timezone() ) )
+					->setTimezone( new \DateTimeZone( 'UTC' ) )
+					->format( 'Y-m-d H:i:s' );
+			} catch ( \Exception $bad ) {
+				unset( $bad );
+				return $value . ( $end_of ? ' 23:59:59' : ' 00:00:00' );
+			}
 		}
 		if ( 'datetime' === $type && is_string( $value ) && false !== strtotime( $value ) ) {
 			return gmdate( 'Y-m-d H:i:s', (int) strtotime( $value ) );

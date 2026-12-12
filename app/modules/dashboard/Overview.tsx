@@ -6,7 +6,7 @@
  * Somebody who has never made one sees the starter dashboard; it is saved
  * as theirs the first time they change anything about it.
  */
-import { Suspense, useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { __, sprintf } from '@wordpress/i18n';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import {
@@ -29,19 +29,23 @@ import {
 	Menu,
 	MenuItem,
 	MenuTrigger,
+	ProBadgeSlot,
 	Select,
 	Skeleton,
 	Switch,
 	TextField,
 	cx,
 	toast,
+	useListFocus,
 } from '@cliezoo/ui';
 import type { WidgetDef } from '../../packages/app/registry';
 import { ErrorBoundary } from '../../shell/ErrorBoundary';
 import { useWidgets, widgetComponent } from '../../shell/Widgets';
 import {
+	CARD_GRID,
 	CardContext,
 	RANGES,
+	cardSpans,
 	cardsOf,
 	daysFromToday,
 	today,
@@ -53,12 +57,6 @@ import {
 	type Size,
 } from './api';
 import { Slot } from '../../packages/app/slot';
-
-const SPANS: Record< Size, string > = {
-	sm: '',
-	md: 'md:col-span-2',
-	lg: 'md:col-span-2 xl:col-span-3',
-};
 
 const SIZES = (): Array< { id: Size; label: string } > => [
 	{ id: 'sm', label: __( 'Small', 'cliezoo' ) },
@@ -93,6 +91,7 @@ function CardFrame( {
 	index,
 	count,
 	widget,
+	span,
 	period,
 	editing,
 	onChange,
@@ -105,6 +104,7 @@ function CardFrame( {
 	index: number;
 	count: number;
 	widget: WidgetDef | undefined;
+	span: string;
 	period: Period;
 	editing: boolean;
 	onChange: ( card: Card ) => void;
@@ -132,9 +132,10 @@ function CardFrame( {
 	return (
 		<section
 			aria-labelledby={ id }
+			data-row={ index }
 			className={ cx(
 				'rounded-lg border border-line bg-raised p-4',
-				SPANS[ card.size ] ?? '',
+				span,
 				editing && 'border-dashed'
 			) }
 			draggable={ editing }
@@ -163,7 +164,12 @@ function CardFrame( {
 					<div className="ms-auto flex items-center gap-0.5">
 						<IconButton
 							size="sm"
-							label={ __( 'Move earlier', 'cliezoo' ) }
+							label={ sprintf(
+								/* translators: %s: a card's title. */
+								__( 'Move %s earlier', 'cliezoo' ),
+								title
+							) }
+							data-focus="earlier"
 							icon={
 								<ArrowLeft size={ 14 } aria-hidden="true" />
 							}
@@ -172,7 +178,12 @@ function CardFrame( {
 						/>
 						<IconButton
 							size="sm"
-							label={ __( 'Move later', 'cliezoo' ) }
+							label={ sprintf(
+								/* translators: %s: a card's title. */
+								__( 'Move %s later', 'cliezoo' ),
+								title
+							) }
+							data-focus="later"
 							icon={
 								<ArrowRight size={ 14 } aria-hidden="true" />
 							}
@@ -281,6 +292,9 @@ function Picker( {
 					</li>
 				) ) }
 			</ul>
+			<div className="mt-3 border-t border-line pt-2">
+				<ProBadgeSlot id="dashboard.widgets" />
+			</div>
 		</Dialog>
 	);
 }
@@ -304,10 +318,33 @@ export default function Overview() {
 	const list = dashboards.data ?? [];
 	const current =
 		list.find( ( one ) => one.uid === search.board ) ?? list[ 0 ] ?? null;
-	const saved = current
-		? cardsOf( current.layout )
-		: ( catalog.data?.starter ?? [] );
+	const has = !! current;
+	const layout = current?.layout ?? null;
+	const starter = catalog.data?.starter;
+	// The same cards from render to render, so each keeps its key.
+	const saved = useMemo(
+		() => ( has ? cardsOf( layout ) : ( starter ?? [] ) ),
+		[ has, layout, starter ]
+	);
 	const cards = draft ?? saved;
+	const cardList = useListFocus< HTMLDivElement >();
+	const addCard = useRef< HTMLButtonElement >( null );
+	// Each card keeps its key while it moves (a card has no id of its own).
+	const keys = useRef( new WeakMap< Card, string >() );
+	const minted = useRef( 0 );
+	const keyOf = ( card: Card ): string => {
+		let key = keys.current.get( card );
+		if ( ! key ) {
+			key = `card-${ ++minted.current }`;
+			keys.current.set( card, key );
+		}
+		return key;
+	};
+	// One card of a kind is known by its kind, whatever the list was fetched as.
+	const keyFor = ( card: Card ) =>
+		1 === cards.filter( ( one ) => one.widget === card.widget ).length
+			? card.widget
+			: keyOf( card );
 	const period: Period = {
 		range: ( current?.period ?? '30d' ) as Range,
 		from: current?.period_from ?? undefined,
@@ -428,6 +465,20 @@ export default function Overview() {
 	}
 
 	const byId = new Map( widgets.map( ( widget ) => [ widget.id, widget ] ) );
+	const titleOf = ( card: Card ) =>
+		byId.get( card.widget )?.title ?? __( 'Not available', 'cliezoo' );
+	// A card whose widget this person cannot have is not drawn, so it takes
+	// no room; while editing it is, and so is the card for adding one.
+	const shown = cards.filter(
+		( card ) => editing || byId.has( card.widget )
+	);
+	const spans = cardSpans( [
+		...shown.map( ( card ) => card.size ),
+		...( editing ? [ 'sm' as const ] : [] ),
+	] );
+	const spanOf = new Map(
+		shown.map( ( card, at ) => [ card, spans[ at ] ] )
+	);
 
 	return (
 		<div className="space-y-4">
@@ -512,7 +563,9 @@ export default function Overview() {
 				>
 					{ __( 'Compare with the period before', 'cliezoo' ) }
 				</Switch>
-				{ /* Wraps, for the same reason the list toolbar does. */ }
+				{ /* Wraps, for the same reason the list toolbar does: a PRO
+				     chip names a whole feature and will not fit beside the
+				     buttons on a phone. */ }
 				<div className="ms-auto flex flex-wrap items-center justify-end gap-2">
 					{ /* Filled by an add-on (its badge until then), told
 					     which dashboard. */ }
@@ -603,29 +656,45 @@ export default function Overview() {
 				</div>
 			</div>
 
-			<div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+			<div ref={ cardList.ref } className={ CARD_GRID }>
 				{ cards.map( ( card, index ) => (
 					<CardFrame
-						key={ `${ card.widget }-${ index }` }
+						key={ keyFor( card ) }
 						card={ card }
 						index={ index }
 						count={ cards.length }
 						widget={ byId.get( card.widget ) }
+						span={ spanOf.get( card ) ?? '' }
 						period={ period }
 						editing={ editing }
 						onChange={ ( next ) => {
 							const all = [ ...cards ];
 							all[ index ] = next;
+							keys.current.set( next, keyOf( card ) );
 							if ( editing ) {
 								setDraft( all );
 							} else {
 								keep( { layout: all } );
 							}
 						} }
-						onMove={ ( to ) => move( index, to ) }
-						onRemove={ () =>
-							setDraft( cards.filter( ( _, i ) => i !== index ) )
-						}
+						onMove={ ( to ) => {
+							cardList.moved(
+								to,
+								to < index ? 'earlier' : 'later',
+								titleOf( card ),
+								cards.length
+							);
+							move( index, to );
+						} }
+						onRemove={ () => {
+							// None left: on adding one.
+							cardList.removed(
+								index < cards.length - 1 ? index : index - 1,
+								titleOf( card ),
+								() => addCard.current
+							);
+							setDraft( cards.filter( ( _, i ) => i !== index ) );
+						} }
 						onDragStart={ () => setDragging( index ) }
 						onDrop={ () => {
 							if ( dragging !== null ) {
@@ -637,15 +706,20 @@ export default function Overview() {
 				) ) }
 				{ editing && (
 					<button
+						ref={ addCard }
 						type="button"
 						onClick={ () => setPicking( true ) }
-						className="flex min-h-32 items-center justify-center gap-2 rounded-lg border border-dashed border-line text-sm text-muted outline-none hover:border-accent hover:text-fg focus-visible:ring-2 focus-visible:ring-accent"
+						className={ cx(
+							'flex min-h-32 items-center justify-center gap-2 rounded-lg border border-dashed border-line text-sm text-muted outline-none hover:border-accent hover:text-fg focus-visible:ring-2 focus-visible:ring-accent',
+							spans[ spans.length - 1 ]
+						) }
 					>
 						<Plus size={ 16 } aria-hidden="true" />
 						{ __( 'Add a card', 'cliezoo' ) }
 					</button>
 				) }
 			</div>
+			{ cardList.status }
 
 			{ /* With no dashboard of their own, the cards are the starter
 			     set from the catalog. If that ask failed, there are no

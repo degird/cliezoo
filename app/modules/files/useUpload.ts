@@ -14,6 +14,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { __, _n, sprintf } from '@wordpress/i18n';
 import { api, sendBytes, type ApiError } from '@cliezoo/data';
 import { toast } from '@cliezoo/ui';
+import { getRenamedUpload } from '../../packages/app/registry';
 
 export interface Upload {
 	id: string;
@@ -96,6 +97,8 @@ interface Job {
 	stopped: boolean;
 	/** A folder of its own (a folder uploaded whole), instead of the target. */
 	folder?: string;
+	/** The name the server gave it, when that is not the file's own. */
+	named?: string;
 }
 
 /**
@@ -154,6 +157,7 @@ export function useUpload(
 						} )
 					).data;
 					job.uid = session.uid;
+					job.named = session.name;
 					job.urls =
 						'direct' === session.mode
 							? ( session.direct?.parts ?? [] )
@@ -219,6 +223,29 @@ export function useUpload(
 				const landed = job.uid;
 				jobs.current.delete( id );
 				onDone( landed );
+				// One of the same name was there, so this one was given
+				// another (§31): said, with what an add-on offers instead.
+				if ( landed && job.named && job.named !== file.name ) {
+					toast.info(
+						sprintf(
+							/* translators: 1: a file's name, 2: the name this one was given. */
+							__(
+								'There was already a file called %1$s here, so this one is called %2$s.',
+								'cliezoo'
+							),
+							file.name,
+							job.named
+						),
+						{
+							action:
+								getRenamedUpload()?.( {
+									uid: landed,
+									named: job.named,
+									asked: file.name,
+								} ) ?? undefined,
+						}
+					);
+				}
 			} catch ( error ) {
 				if ( job.stopped ) {
 					return;

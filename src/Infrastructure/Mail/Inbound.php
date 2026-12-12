@@ -17,7 +17,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /**
  * The one door every received email goes through, whichever connector
- * fetched it (IMAP polling or a mail provider's webhook).
+ * fetched it (IMAP polling or a mail provider's webhook — Pro's email-in).
  * In order:
  *
  * 1. Loops and bounces are dropped: anything an autoresponder, a list or a
@@ -150,6 +150,50 @@ final class Inbound {
 			}
 		}
 		return '';
+	}
+
+	/**
+	 * Whether the receiving server vouched for who the message says it is
+	 * from: DMARC passed, or DKIM or SPF passed for the From address's own
+	 * domain. Only the topmost Authentication-Results counts — it is the one
+	 * the receiving server wrote; any below it the sender could have.
+	 *
+	 * No result at all is not a pass: a From line is something anybody can
+	 * type, and mail without it is acted on as nobody in particular.
+	 *
+	 * @param MimeMessage $message Message.
+	 * @return bool
+	 */
+	public static function authenticated( MimeMessage $message ): bool {
+		$results = (array) ( $message->headers['authentication-results'] ?? array() );
+		$top     = (string) ( $results[0] ?? '' );
+		if ( '' === $top ) {
+			return false;
+		}
+		if ( 1 === preg_match( '/\bdmarc=pass\b/i', $top ) ) {
+			return true;
+		}
+		$from    = strtolower( (string) substr( (string) strrchr( $message->from(), '@' ), 1 ) );
+		$aligned = static function ( string $domain ) use ( $from ): bool {
+			$domain = strtolower( trim( $domain, " \t.<>" ) );
+			$domain = (string) substr( (string) strrchr( '@' . $domain, '@' ), 1 );
+			return '' !== $from && '' !== $domain && ( $domain === $from || str_ends_with( $from, '.' . $domain ) || str_ends_with( $domain, '.' . $from ) );
+		};
+		if ( preg_match_all( '/\bdkim=pass\b[^;]*?\bheader\.[di]=([^\s;]+)/i', $top, $found ) ) {
+			foreach ( $found[1] as $domain ) {
+				if ( $aligned( (string) $domain ) ) {
+					return true;
+				}
+			}
+		}
+		if ( preg_match_all( '/\bspf=pass\b[^;]*?\bsmtp\.mailfrom=([^\s;]+)/i', $top, $found ) ) {
+			foreach ( $found[1] as $domain ) {
+				if ( $aligned( (string) $domain ) ) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	/**

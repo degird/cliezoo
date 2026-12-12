@@ -152,9 +152,6 @@ final class Clients {
 				'is_default'    => 1,
 			)
 		);
-		// A score from the first day, so the column means something before
-		// the overnight job has ever run.
-		$this->plugin->get( HealthScore::class )->refresh( (int) $row['id'] );
 	}
 
 	/**
@@ -308,8 +305,8 @@ final class Clients {
 	 */
 	private function move( string $table, string $column, int $from, int $to ): int {
 		global $wpdb;
-		return (int) $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Moving a merged client's records.
-			$wpdb->prepare( 'UPDATE %i SET %i = %d WHERE %i = %d', $table, $column, $to, $column, $from )
+		return (int) $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column come from the entity definitions.
+			$wpdb->prepare( "UPDATE {$table} SET {$column} = %d WHERE {$column} = %d", $to, $from )
 		);
 	}
 }

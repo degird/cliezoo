@@ -2,8 +2,11 @@
  * The Clients module's registrations: its screens, where it sits in the
  * sidebar, how a client is linked to, and the tabs it puts on its own page.
  *
- * Other modules add their tabs to the same page — Contacts adds "Contacts"
- * — so this file never has to know about them.
+ * Other modules add their tabs to the same page as they land — Files adds
+ * "Files", Boards adds "Tasks", Requests adds "Requests" — so this file never
+ * has to know about them. (It said Invoices adds "Finance", which nothing
+ * registers: what a client owes is read on the invoice list filtered to them,
+ * and "Billing" here is who the invoice is addressed to and on what terms.)
  */
 import { lazy } from 'react';
 import { __ } from '@wordpress/i18n';
@@ -61,6 +64,51 @@ export function registerClients(): void {
 			component: lazy(
 				() =>
 					import( /* webpackChunkName: "clients" */ './ActivityTab' )
+			),
+		},
+		{
+			id: 'clients.billing',
+			type: 'clients',
+			label: __( 'Billing', 'cliezoo' ),
+			order: 30,
+			component: lazy(
+				() => import( /* webpackChunkName: "clients" */ './BillingTab' )
+			),
+		},
+		{
+			id: 'clients.resources',
+			type: 'clients',
+			label: __( 'Resources', 'cliezoo' ),
+			order: 35,
+			audience: 'staff',
+			component: lazy( () =>
+				import( /* webpackChunkName: "clients" */ './ClientTabs' ).then(
+					( mod ) => ( { default: mod.ResourcesTab } )
+				)
+			),
+		},
+		{
+			id: 'clients.access',
+			type: 'clients',
+			label: __( 'Access', 'cliezoo' ),
+			order: 80,
+			audience: 'staff',
+			component: lazy( () =>
+				import( /* webpackChunkName: "clients" */ './ClientTabs' ).then(
+					( mod ) => ( { default: mod.AccessTab } )
+				)
+			),
+		},
+		{
+			id: 'clients.notifications',
+			type: 'clients',
+			label: __( 'Notifications', 'cliezoo' ),
+			order: 85,
+			audience: 'staff',
+			component: lazy( () =>
+				import( /* webpackChunkName: "clients" */ './ClientTabs' ).then(
+					( mod ) => ( { default: mod.NotificationsTab } )
+				)
 			),
 		},
 	] );

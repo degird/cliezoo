@@ -220,6 +220,7 @@ export default function AiDraft( {
 	admin = false,
 	onClose,
 	onUse,
+	useLabel,
 }: {
 	job: AiJob;
 	/** Whether this person can change Settings → AI. */
@@ -230,6 +231,11 @@ export default function AiDraft( {
 	 * AI action about a record, which has nowhere to put it).
 	 */
 	onUse?: ( text: string, how: 'replace' | 'insert' ) => void;
+	/**
+	 * What putting it in is called, where it goes somewhere else ("Send it
+	 * to the client"). It then takes the draft whole.
+	 */
+	useLabel?: string;
 } ) {
 	const [ run, setRun ] = useState< AiRun | null >( null );
 	const [ draft, setDraft ] = useState( '' );
@@ -417,7 +423,7 @@ export default function AiDraft( {
 		onUse?.( draft, how );
 	};
 	const unusable = busy || ! draft || !! failure || ! run;
-	const swaps = job.transforms || !! job.replaceable;
+	const swaps = ! useLabel && ( job.transforms || !! job.replaceable );
 	const close = () => {
 		cancelled.current = true;
 		call.current?.abort();
@@ -518,9 +524,10 @@ export default function AiDraft( {
 								use( swaps ? 'replace' : 'insert' )
 							}
 						>
-							{ swaps
-								? __( 'Replace', 'cliezoo' )
-								: __( 'Insert', 'cliezoo' ) }
+							{ useLabel ??
+								( swaps
+									? __( 'Replace', 'cliezoo' )
+									: __( 'Insert', 'cliezoo' ) ) }
 						</Button>
 					) }
 				</div>

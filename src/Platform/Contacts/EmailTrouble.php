@@ -128,7 +128,10 @@ final class EmailTrouble {
 			return false;
 		}
 		$category = (string) ( $meta['category'] ?? 'system' );
-		if ( ! in_array( $category, self::AUTOMATIC, true ) ) {
+		// Somebody pressing Send is a person writing, whatever the email is
+		// about: an invoice sent by hand was held back here and still
+		// marked sent (G-0314).
+		if ( ! in_array( $category, self::AUTOMATIC, true ) || ! empty( $meta['by_hand'] ) ) {
 			return true;
 		}
 		foreach ( $this->contacts( $to ) as $row ) {

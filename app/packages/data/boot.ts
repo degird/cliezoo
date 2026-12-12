@@ -40,6 +40,8 @@ export interface Preferences {
 	quick_access_open: boolean;
 	nav_hidden: string[];
 	nav_order: string[];
+	/** Sidebar groups the person folded or unfolded against their default. */
+	nav_groups_toggled: string[];
 	reduce_motion: boolean;
 	/** Whether the person has been shown around once. */
 	tour_done: boolean;
@@ -47,6 +49,76 @@ export interface Preferences {
 	recent_searches: string[];
 	/** Last records opened, newest first, as `type:uid`. */
 	recent_records: string[];
+}
+
+export interface ProFeature {
+	id: string;
+	label: string;
+	description: string;
+	example: string;
+	slot: string;
+	group: string;
+	docs: string;
+}
+
+/** The licence notice Pro asks the app to show (Hide for 30 days). */
+export interface ProLicenceNotice {
+	kind: 'trial' | 'renew' | 'ending' | 'renews' | 'expired';
+	days: number | null;
+	date: string | null;
+}
+
+/** Pro's licence, as Cliezoo Pro reports it. */
+export interface ProLicence {
+	status:
+		| 'sdk_unavailable'
+		| 'dev'
+		| 'trial'
+		| 'none'
+		| 'revoked'
+		| 'expired_features_on'
+		| 'expired_blocked'
+		| 'active_cancelling'
+		| 'active';
+	reason: string | null;
+	plan: { name: string; title: string } | null;
+	expires_at: string | null;
+	trial_ends_at: string | null;
+	trial_days_left: number | null;
+	renews: boolean | null;
+	activations: { used: number; quota: number } | null;
+	last_sync_at: string | null;
+	sync_stale: boolean;
+	dev_licence: boolean;
+	updates: boolean;
+	message_code: string;
+	links: Partial<
+		Record<
+			| 'plugins'
+			| 'activate'
+			| 'account'
+			| 'upgrade'
+			| 'trial'
+			| 'referral'
+			| 'portal',
+			string
+		>
+	>;
+	notice: ProLicenceNotice | null;
+}
+
+export interface ProState {
+	active: boolean;
+	installed?: boolean;
+	licensed?: boolean;
+	upgradeUrl?: string;
+	licenceUrl?: string;
+	/** What licenses Pro: a licence key, or the development stand-in on a local site. */
+	licence?: '' | 'key' | 'development';
+	/** Pro's full licence picture, for whoever manages the licence only. */
+	licenceState?: ProLicence;
+	badges: boolean;
+	manifest: ProFeature[];
 }
 
 export interface Workspace {
@@ -155,9 +227,12 @@ export interface Boot {
 		welcome: string;
 		layout: 'cards' | 'list';
 		contacts: boolean;
+		/** False when the studio switched the portal's home page off. */
+		home?: boolean;
 		/** The companies somebody belongs to, when there is a choice. */
 		companies?: Array< { uid: string; name: string; active: boolean } >;
 	} | null;
+	pro: ProState;
 }
 
 export interface SafeModeStatus {
@@ -218,6 +293,7 @@ const FALLBACK: Boot = {
 	theme: 'system',
 	prefs: null,
 	modules: [],
+	pro: { active: false, badges: false, manifest: [] },
 };
 
 /**

@@ -16,6 +16,9 @@ export type {
 } from './form';
 export * from './lazy';
 export * from './feedback';
+export * from './pro';
+export * from './listFocus';
+export * from './rowHint';
 export {
 	RouterProvider,
 	Heading,
@@ -25,7 +28,7 @@ export {
 export type { Key, Selection, SortDescriptor } from 'react-aria-components';
 
 /*
- * The unstyled React Aria primitives app code and add-ons build on come
+ * The unstyled React Aria primitives app code and Cliezoo Pro build on come
  * from ./lazy, which loads them with the rest of the overlay chunk. The
  * library still ships exactly once; it simply does not ship in the first
  * load. App code never imports react-aria-components directly.

@@ -78,8 +78,8 @@ final class ActionRegistry {
 	}
 
 	/**
-	 * Swaps an action for another of the same name, on purpose (an
-	 * add-on extending a built-in one, say).
+	 * Swaps an action for another of the same name, on purpose (Pro
+	 * extending one of Free's, say).
 	 *
 	 * @param Action $action Action.
 	 * @return void

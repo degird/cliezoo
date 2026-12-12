@@ -1,0 +1,25 @@
+{
+	"$schema": "https://schemas.wp.org/trunk/block.json",
+	"apiVersion": 3,
+	"name": "cliezoo/portal-link",
+	"title": "Cliezoo client portal link",
+	"category": "widgets",
+	"icon": "groups",
+	"description": "A link a client uses to reach their portal — their own domain when the studio has set one up. Anybody not signed in as a client is offered the sign-in.",
+	"keywords": [ "portal", "client", "clients", "cliezoo" ],
+	"textdomain": "cliezoo",
+	"attributes": {
+		"label": {
+			"type": "string",
+			"default": ""
+		}
+	},
+	"supports": {
+		"html": false,
+		"customClassName": true,
+		"spacing": {
+			"margin": true
+		}
+	},
+	"editorScript": "cliezoo-blocks"
+}

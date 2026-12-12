@@ -15,14 +15,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /**
  * The performance budget says a REST call makes at most 15 queries, and
- * more than 25 is a bug to find (Blueprint §22). With CLIEZOO_QUERY_BUDGET
- * set to true in wp-config.php, every `cliezoo/v1` answer says how many
- * queries it took in `X-Cliezoo-Queries`, and a call over budget is
- * written to the PHP error log — as a notice over 15, as an alert over
+ * more than 25 is a bug to find (Blueprint §22). On a development or local
+ * site (or with CLIEZOO_QUERY_BUDGET set), every `cliezoo/v1` answer says
+ * how many queries it took in `X-Cliezoo-Queries`, and a call over budget
+ * is written to the PHP error log — as a notice over 15, as an alert over
  * 25 — with its route, so the call that grew is found while it is being
- * written rather than on a slow site. It is for Cliezoo's own developers:
- * without the constant nothing is added, on any site, so a site owner's
- * debug log only ever holds real problems.
+ * written rather than on a slow site. On a production site nothing is
+ * added: no header, no log, no cost beyond one integer read.
  */
 final class QueryBudget {
 
@@ -53,12 +52,15 @@ final class QueryBudget {
 	}
 
 	/**
-	 * Whether this site counts: only when CLIEZOO_QUERY_BUDGET asks.
+	 * Whether this site counts: development and local sites, or when asked.
 	 *
 	 * @return bool
 	 */
 	public static function enabled(): bool {
-		return defined( 'CLIEZOO_QUERY_BUDGET' ) && (bool) CLIEZOO_QUERY_BUDGET;
+		if ( defined( 'CLIEZOO_QUERY_BUDGET' ) ) {
+			return (bool) CLIEZOO_QUERY_BUDGET;
+		}
+		return in_array( wp_get_environment_type(), array( 'development', 'local' ), true );
 	}
 
 	/**
@@ -93,7 +95,7 @@ final class QueryBudget {
 		$response->header( 'X-Cliezoo-Queries', (string) $used );
 		$level = self::level( $used );
 		if ( '' !== $level && $request instanceof \WP_REST_Request ) {
-			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Only with CLIEZOO_QUERY_BUDGET; says which call grew.
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Development sites only; says which call grew.
 			error_log( sprintf( '[cliezoo] %s: %s %s made %d queries (budget %d).', $level, $request->get_method(), $request->get_route(), $used, self::BUDGET ) );
 		}
 		return $response;

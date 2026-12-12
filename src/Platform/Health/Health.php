@@ -144,8 +144,8 @@ final class Health {
 		$missing = array();
 		foreach ( $this->plugin->entities()->all() as $entity ) {
 			foreach ( $entity->unique as $index => $columns ) {
-				$table = esc_sql( $entity->table() );
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- The table name comes from the entity registry.
+				$table = $entity->table();
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The table name comes from the entity registry.
 				$found = $wpdb->get_var( $wpdb->prepare( "SHOW INDEX FROM {$table} WHERE Key_name = %s", (string) $index ) );
 				if ( null !== $found ) {
 					continue;
@@ -153,7 +153,7 @@ final class Health {
 				$names = array_map( 'strval', (array) $columns );
 				$list  = implode( ', ', $names );
 				$set   = implode( ' AND ', array_map( static fn( string $one ): string => "{$one} IS NOT NULL AND {$one} <> ''", $names ) );
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from the entity registry.
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from the entity registry.
 				$twice     = (int) $wpdb->get_var( "SELECT COUNT(*) FROM ( SELECT 1 FROM {$table} WHERE {$set} GROUP BY {$list} HAVING COUNT(*) > 1 ) AS twice" );
 				$missing[] = sprintf(
 					/* translators: 1: a kind of record, 2: a column, 3: how many values are used twice. */
@@ -194,7 +194,7 @@ final class Health {
 				$label,
 				'fail',
 				__( 'WordPress cron is switched off and nothing has run yet.', 'cliezoo' ),
-				__( 'Add a real cron job on the server that calls wp-cron.php, or turn DISABLE_WP_CRON off.', 'cliezoo' )
+				__( 'Add a real cron job on the server that calls wp-cron.php, or turn DISABLE_WP_CRON off.', 'cliezoo' ) . self::runner()
 			);
 		}
 		if ( ! $last ) {
@@ -212,10 +212,25 @@ final class Health {
 				$label,
 				'fail',
 				__( 'Jobs have not run for more than two days.', 'cliezoo' ),
-				__( 'Reminders, emails and recurring work are stopped. Check that the site receives traffic or that a server cron calls wp-cron.php.', 'cliezoo' )
+				__( 'Reminders, emails and recurring work are stopped. Check that the site receives traffic or that a server cron calls wp-cron.php.', 'cliezoo' ) . self::runner()
 			);
 		}
-		return self::check( 'jobs', $label, 'ok', __( 'Jobs ran within the last day.', 'cliezoo' ) );
+		// Said as it is: anything up to two days passed as "the last day" (G-0299).
+		return self::check( 'jobs', $label, 'ok', __( 'Jobs ran within the last two days.', 'cliezoo' ) );
+	}
+
+	/**
+	 * The surer way to run the queue, where Action Scheduler is what runs
+	 * it: its own WP-CLI runner from a server cron, which needs no visitor
+	 * and is not cut short by a web request's time limit (G-0456).
+	 *
+	 * @return string A sentence to add to a fix, or ''.
+	 */
+	private static function runner(): string {
+		if ( ! function_exists( 'as_schedule_single_action' ) ) {
+			return '';
+		}
+		return ' ' . __( 'Better still, have the server run "wp action-scheduler run" every minute: it works through the queue without waiting for a visitor.', 'cliezoo' );
 	}
 
 	/**
@@ -540,7 +555,11 @@ final class Health {
 			'wp-optimize'             => array(
 				'name'     => 'WP-Optimize',
 				'excluded' => false,
-				'fix'      => __( 'WP-Optimize → Minify → JavaScript and CSS: add "/wp-content/plugins/cliezoo/" to the files to exclude.', 'cliezoo' ),
+				'fix'      => sprintf(
+					/* translators: %s: the address of Cliezoo's folder, e.g. /wp-content/plugins/cliezoo/. */
+					__( 'WP-Optimize → Minify → JavaScript and CSS: add "%s" to the files to exclude.', 'cliezoo' ),
+					trailingslashit( (string) wp_parse_url( plugins_url( '/', CLIEZOO_FILE ), PHP_URL_PATH ) )
+				),
 			),
 			'perfmatters'             => array(
 				'name'     => 'Perfmatters',
@@ -726,44 +745,48 @@ final class Health {
 		// to the second, and only the second shows it. Each real render
 		// carries a fresh script nonce, so two identical ones are one page
 		// served twice.
-		$args   = array(
+		$args = array(
 			'timeout'   => 5,
 			// A loopback call to this very site, as core's own loopback test
 			// makes: a self-signed certificate must not fail the check.
 			'sslverify' => false,
 		);
-		$first  = wp_remote_get( AppRouter::app_url(), $args );
-		$second = is_wp_error( $first ) ? $first : wp_remote_get( AppRouter::app_url(), $args );
-		if ( is_wp_error( $first ) || is_wp_error( $second ) ) {
-			return self::check( 'cache', $label, 'warn', __( 'The app address could not be checked from here.', 'cliezoo' ) );
-		}
-		$fix    = __( 'Exclude the app and public addresses from your page cache and CDN.', 'cliezoo' );
-		$failed = self::check(
-			'cache',
-			$label,
-			'fail',
-			__( 'Something is caching the app, so people can see each other\'s pages.', 'cliezoo' ),
-			$fix
-		);
-		foreach ( array( $first, $second ) as $response ) {
-			$headers = wp_remote_retrieve_headers( $response );
-			$control = strtolower( (string) ( $headers['cache-control'] ?? '' ) );
-			$hit     = strtolower( (string) ( $headers['x-cache'] ?? $headers['cf-cache-status'] ?? $headers['x-litespeed-cache'] ?? $headers['x-proxy-cache'] ?? $headers['x-sucuri-cache'] ?? '' ) );
-			$age     = (int) ( $headers['age'] ?? 0 );
-			if ( str_contains( $hit, 'hit' ) || $age > 0 || ( '' !== $control && ! str_contains( $control, 'no-store' ) && ! str_contains( $control, 'no-cache' ) && ! str_contains( $control, 'private' ) ) ) {
-				return $failed;
+		$fix  = __( 'Exclude the app and public addresses from your page cache and CDN.', 'cliezoo' );
+		// The token pages too, not the app alone: a cached signing or
+		// payment page shows one client's document to the next (G-0498).
+		foreach ( array( AppRouter::app_url(), AppRouter::public_url( 'health-check' ) ) as $address ) {
+			$first  = wp_remote_get( $address, $args );
+			$second = is_wp_error( $first ) ? $first : wp_remote_get( $address, $args );
+			if ( is_wp_error( $first ) || is_wp_error( $second ) ) {
+				return self::check( 'cache', $label, 'warn', __( 'The app address could not be checked from here.', 'cliezoo' ) );
 			}
-		}
-		$once  = self::render_nonce( $first );
-		$twice = self::render_nonce( $second );
-		if ( '' !== $once && $once === $twice ) {
-			return self::check(
+			$failed = self::check(
 				'cache',
 				$label,
 				'fail',
-				__( 'The app address answered twice with the very same page, so something is storing it and people can see each other\'s pages.', 'cliezoo' ),
+				__( 'Something is caching the app, so people can see each other\'s pages.', 'cliezoo' ),
 				$fix
 			);
+			foreach ( array( $first, $second ) as $response ) {
+				$headers = wp_remote_retrieve_headers( $response );
+				$control = strtolower( (string) ( $headers['cache-control'] ?? '' ) );
+				$hit     = strtolower( (string) ( $headers['x-cache'] ?? $headers['cf-cache-status'] ?? $headers['x-litespeed-cache'] ?? $headers['x-proxy-cache'] ?? $headers['x-sucuri-cache'] ?? '' ) );
+				$age     = (int) ( $headers['age'] ?? 0 );
+				if ( str_contains( $hit, 'hit' ) || $age > 0 || ( '' !== $control && ! str_contains( $control, 'no-store' ) && ! str_contains( $control, 'no-cache' ) && ! str_contains( $control, 'private' ) ) ) {
+					return $failed;
+				}
+			}
+			$once  = self::render_nonce( $first );
+			$twice = self::render_nonce( $second );
+			if ( '' !== $once && $once === $twice ) {
+				return self::check(
+					'cache',
+					$label,
+					'fail',
+					__( 'The app address answered twice with the very same page, so something is storing it and people can see each other\'s pages.', 'cliezoo' ),
+					$fix
+				);
+			}
 		}
 		return self::check( 'cache', $label, 'ok', __( 'The app is not being cached.', 'cliezoo' ) );
 	}
@@ -795,6 +818,15 @@ final class Health {
 		$label = __( 'Encryption key', 'cliezoo' );
 		if ( 'constant' === Vault::key_source() ) {
 			return self::check( 'key', $label, 'ok', __( 'The key comes from CLIEZOO_ENCRYPTION_KEY.', 'cliezoo' ) );
+		}
+		if ( Vault::weak_salts() ) {
+			return self::check(
+				'key',
+				$label,
+				'fail',
+				__( 'AUTH_KEY or SECURE_AUTH_KEY in wp-config.php is missing or still the placeholder.', 'cliezoo' ),
+				__( 'Set unique salts in wp-config.php, or add CLIEZOO_ENCRYPTION_KEY there.', 'cliezoo' )
+			);
 		}
 		return self::check(
 			'key',
@@ -828,7 +860,35 @@ final class Health {
 				__( 'Set up an SMTP plugin or a sending service so invitations and reminders arrive.', 'cliezoo' )
 			);
 		}
-		if ( ! has_action( 'phpmailer_init' ) && ! defined( 'WPMS_ON' ) ) {
+		// A mail server password that can no longer be opened signs in
+		// with nothing, and every email fails without a word (G-0294).
+		if ( $this->plugin->container()->has( \Cliezoo\Infrastructure\Mail\Smtp::class ) && $this->plugin->get( \Cliezoo\Infrastructure\Mail\Smtp::class )->password_unreadable() ) {
+			return self::check(
+				'mail',
+				$label,
+				'fail',
+				__( 'The mail server password can no longer be read, usually because the site moved and its security keys changed.', 'cliezoo' ),
+				__( 'Enter the password again in Settings → Email. Adding CLIEZOO_ENCRYPTION_KEY to wp-config.php stops this happening after the next move.', 'cliezoo' )
+			);
+		}
+		// Our own hook is always there, set up or not, so its being there
+		// says nothing: the warning could never show (G-0298). A sender is
+		// ours switched on, or somebody else's hook beside ours.
+		global $wp_filter;
+		$hooked = 0;
+		if ( isset( $wp_filter['phpmailer_init'] ) && $wp_filter['phpmailer_init'] instanceof \WP_Hook ) {
+			foreach ( $wp_filter['phpmailer_init']->callbacks as $callbacks ) {
+				foreach ( (array) $callbacks as $callback ) {
+					// Multisite core fixes the Message-ID here; that sends nothing.
+					if ( 'fix_phpmailer_messageid' !== ( $callback['function'] ?? null ) ) {
+						++$hooked;
+					}
+				}
+			}
+		}
+		$ours   = $this->plugin->container()->has( \Cliezoo\Infrastructure\Mail\Smtp::class ) ? 1 : 0;
+		$sender = ( $ours && $this->plugin->get( \Cliezoo\Infrastructure\Mail\Smtp::class )->on() ) || $hooked > $ours;
+		if ( ! $sender && ! defined( 'WPMS_ON' ) ) {
 			return self::check(
 				'mail',
 				$label,
@@ -907,8 +967,7 @@ final class Health {
 		if ( false === file_put_contents( $path, $token ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- A probe file, removed straight after.
 			return self::check( 'private_files', $label, 'fail', __( 'A file could not be written to the private folder.', 'cliezoo' ), __( 'Make the folder writable by the web server.', 'cliezoo' ) );
 		}
-		$folder   = untrailingslashit( (string) $uploads['baseurl'] ) . substr( $here, strlen( $base ) );
-		$url      = $folder . '/' . $name;
+		$url      = untrailingslashit( (string) $uploads['baseurl'] ) . substr( $here, strlen( $base ) ) . '/' . $name;
 		$response = wp_remote_get(
 			$url,
 			array(
@@ -939,7 +998,7 @@ final class Health {
 				sprintf(
 					/* translators: %s: the folder's address on the site, e.g. /wp-content/uploads/cliezoo. */
 					__( 'Deny access to %s in the server’s configuration (on nginx, a location block with "deny all;").', 'cliezoo' ),
-					(string) wp_parse_url( $folder, PHP_URL_PATH )
+					(string) wp_parse_url( untrailingslashit( (string) $uploads['baseurl'] ) . substr( $here, strlen( $base ) ) . '/', PHP_URL_PATH )
 				)
 			);
 		}

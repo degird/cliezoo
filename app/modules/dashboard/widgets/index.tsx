@@ -8,7 +8,6 @@ import MyWork from './MyWork';
 import RecentItems from './Recent';
 
 export { default as Counters } from './Counters';
-export { default as Health } from './Health';
 export { default as Tasks, OverdueTasks } from './Tasks';
 export {
 	Activity,

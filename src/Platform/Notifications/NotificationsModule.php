@@ -70,6 +70,9 @@ final class NotificationsModule extends BaseModule {
 					// What makes a notice one of a kind ("task.due:12:2026-09-22"),
 					// so a job that runs every hour says it once.
 					'dedupe'        => Field::text( 120 )->hidden(),
+					// The channels this notice waits on for their digest,
+					// comma-separated ("slack,push") (D-0325).
+					'held'          => Field::text( 120 )->hidden(),
 				)
 			) )->with(
 				array(
@@ -89,20 +92,24 @@ final class NotificationsModule extends BaseModule {
 			( new Entity(
 				'notification_prefs',
 				array(
-					'member_id'      => Field::int()->required(),
-					'preset'         => Field::text( 30 )->default( 'default' ),
-					'matrix'         => Field::json(),
-					'digest'         => Field::enum( array( 'instant', 'hourly', 'daily', 'weekly' ) )->default( 'instant' ),
-					'digest_hour'    => Field::int()->default( 8 ),
-					'quiet_start'    => Field::text( 5 ),
-					'quiet_end'      => Field::text( 5 ),
-					'quiet_weekends' => Field::bool(),
+					'member_id'            => Field::int()->required(),
+					'preset'               => Field::text( 30 )->default( 'default' ),
+					'matrix'               => Field::json(),
+					'digest'               => Field::enum( array( 'instant', 'hourly', 'daily', 'weekly' ) )->default( 'instant' ),
+					'digest_hour'          => Field::int()->default( 8 ),
+					'quiet_start'          => Field::text( 5 ),
+					'quiet_end'            => Field::text( 5 ),
+					'quiet_weekends'       => Field::bool(),
 					// Working hours: emails wait for the start of the next
 					// working day rather than arriving at nine at night.
-					'work_start'     => Field::text( 5 ),
-					'work_end'       => Field::text( 5 ),
-					'work_days'      => Field::json(),
-					'last_digest_at' => Field::datetime(),
+					'work_start'           => Field::text( 5 ),
+					'work_end'             => Field::text( 5 ),
+					'work_days'            => Field::json(),
+					'last_digest_at'       => Field::datetime(),
+					// A digest for each channel besides email: {"slack": "daily"},
+					// and when each last went: {"slack": "2026-10-01 08:00:00"}.
+					'channel_digests'      => Field::json(),
+					'channel_digest_times' => Field::json(),
 				)
 			) )->with(
 				array(
@@ -172,8 +179,16 @@ final class NotificationsModule extends BaseModule {
 		);
 		add_action(
 			'cliezoo_access_granted',
-			static function ( Entity $entity, array $row, string $type, int $id, string $role, Actor $actor ) use ( $notifier ): void {
+			static function ( Entity $entity, array $row, string $type, int $id, string $role, Actor $actor ) use ( $notifier, $plugin ): void {
 				if ( 'user' === $type && $id !== $actor->member_id ) {
+					// Shared with somebody whose role keeps them out of this
+					// kind of record, they were told its name and handed a
+					// link that opened nothing.
+					$member = $plugin->service( 'members' )->repository()->find( $id );
+					$them   = $member ? $plugin->get( \Cliezoo\Platform\Members\Members::class )->actor_for( (int) $member['user_id'] ) : null;
+					if ( ! $them || ! $plugin->policy()->can( $them, \Cliezoo\Platform\Permissions\Policy::VIEW, $entity, $row ) ) {
+						return;
+					}
 					$notifier()->notify(
 						'access.granted',
 						array( $id ),
@@ -287,39 +302,46 @@ final class NotificationsModule extends BaseModule {
 				->describe( __( 'Saves the channel × event matrix, preset, digest frequency and quiet hours. Staff with client permissions can set defaults for a client contact.', 'cliezoo' ) )
 				->input(
 					array(
-						'member'         => Op::uid( false ),
-						'preset'         => array(
+						'member'          => Op::uid( false ),
+						'preset'          => array(
 							'type' => 'string',
 							'enum' => array( 'default', 'everything', 'messages_mentions', 'important', 'nothing', 'custom' ),
 						),
-						'matrix'         => array( 'type' => 'object' ),
-						'digest'         => array(
+						'matrix'          => array( 'type' => 'object' ),
+						'digest'          => array(
 							'type' => 'string',
 							'enum' => array( 'instant', 'hourly', 'daily', 'weekly' ),
 						),
-						'digest_hour'    => array(
+						'digest_hour'     => array(
 							'type'    => 'integer',
 							'minimum' => 0,
 							'maximum' => 23,
 						),
-						'quiet_start'    => array(
+						'quiet_start'     => array(
 							'type'    => array( 'string', 'null' ),
 							'pattern' => '^([01]\d|2[0-3]):[0-5]\d$',
 						),
-						'quiet_end'      => array(
+						'quiet_end'       => array(
 							'type'    => array( 'string', 'null' ),
 							'pattern' => '^([01]\d|2[0-3]):[0-5]\d$',
 						),
-						'quiet_weekends' => array( 'type' => 'boolean' ),
-						'work_start'     => array(
+						'quiet_weekends'  => array( 'type' => 'boolean' ),
+						'work_start'      => array(
 							'type'    => array( 'string', 'null' ),
 							'pattern' => '^([01]\d|2[0-3]):[0-5]\d$',
 						),
-						'work_end'       => array(
+						'work_end'        => array(
 							'type'    => array( 'string', 'null' ),
 							'pattern' => '^([01]\d|2[0-3]):[0-5]\d$',
 						),
-						'work_days'      => array(
+						'channel_digests' => array(
+							'type'                 => 'object',
+							'additionalProperties' => array(
+								'type' => 'string',
+								'enum' => array( 'instant', 'hourly', 'daily', 'weekly' ),
+							),
+						),
+						'work_days'       => array(
 							'type'     => array( 'array', 'null' ),
 							'items'    => array(
 								'type'    => 'integer',

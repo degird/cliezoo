@@ -1,7 +1,7 @@
 <?php
 /**
- * What you do to a file once it is here: file it, lock it, copy it,
- * approve it, take a folder away as one download.
+ * What you do to a file once it is here: file it, lock it, copy it, take
+ * a folder away as one download.
  *
  * @package Cliezoo
  */
@@ -24,13 +24,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Exception messages are returned as JSON by the REST layer and never printed as HTML.
 
 /**
- * An approval that means something is the point of this module. In the
- * tools people leave, "approved" is a tick somebody can set and unset with
- * nothing written down, on a file that has since been replaced — so nobody
- * trusts it and everyone goes back to email (cliezoo.md §6.15).
- *
- * Here it names who approved it and when, it is undone by a person rather
- * than by a new version appearing, and both halves are in the audit log.
+ * The file's own steps, each written in the audit log. Approving a file,
+ * or asking for changes to it, is Cliezoo Pro's proofing; the answer is
+ * kept on the file here, so what reads it works the same either way.
  */
 final class Files {
 
@@ -57,124 +53,14 @@ final class Files {
 	}
 
 	/**
-	 * Refuses a review in a folder that has approvals switched off.
+	 * Whether files are reviewed here: approved, or sent back for changes
+	 * (Cliezoo Pro's proofing). Without it, nothing asks for a review.
 	 *
-	 * @param array<string, mixed> $row The file.
-	 * @return void
-	 * @throws ActionError When approvals are off where it is.
+	 * @param Plugin $plugin The plugin.
+	 * @return bool
 	 */
-	private function reviewable( array $row ): void {
-		if ( $this->plugin->get( FolderTools::class )->switched_off( (int) ( $row['folder_id'] ?? 0 ), 'approvals_off' ) ) {
-			throw ActionError::conflict( __( 'Approvals are switched off in this folder.', 'cliezoo' ) );
-		}
-	}
-
-	/**
-	 * Asks for changes to a file: not approved, and what to change.
-	 *
-	 * @param Actor  $actor Who is asking.
-	 * @param string $uid   File uid.
-	 * @param string $note  What to change (said in the file's conversation).
-	 * @return array<string, mixed>
-	 * @throws ActionError When the file is locked.
-	 */
-	public function request_changes( Actor $actor, string $uid, string $note ): array {
-		$service = $this->plugin->service( 'files' );
-		$row     = $service->load( $actor, $uid, Policy::UPDATE );
-		if ( ! empty( $row['locked'] ) ) {
-			throw ActionError::conflict( __( 'This file is locked, so it cannot be reviewed.', 'cliezoo' ) );
-		}
-		$this->reviewable( $row );
-		// A note is a comment: where comments are off, say so before
-		// anything changes, rather than half-way through.
-		if ( '' !== trim( $note ) && ! apply_filters( 'cliezoo_comments_allowed', true, $service->entity(), $row, $actor ) ) {
-			throw ActionError::conflict( __( 'Comments are switched off here, so the request cannot carry a note. Ask without one.', 'cliezoo' ) );
-		}
-		$service->repository()->update(
-			(int) $row['id'],
-			array(
-				'approved_by' => null,
-				'approved_at' => null,
-				'changes_by'  => $actor->member_id,
-				'changes_at'  => gmdate( 'Y-m-d H:i:s' ),
-			)
-		);
-		// What to change is said where the file is discussed, so it is
-		// threaded, notified and resolved like anything else said about it.
-		if ( '' !== trim( $note ) ) {
-			$this->plugin->actions()->run(
-				'comments.add',
-				$actor,
-				array(
-					'object_type' => 'files',
-					'object'      => (string) $row['uid'],
-					'body'        => $note,
-				)
-			);
-		}
-		do_action(
-			'cliezoo_audit',
-			'file_changes_requested',
-			array(
-				'object_type' => 'files',
-				'object_id'   => (int) $row['id'],
-			)
-		);
-		/**
-		 * Somebody asked for changes to a file.
-		 *
-		 * @param array  $row   The file.
-		 * @param string $note  What they asked for.
-		 * @param Actor  $actor Who asked.
-		 */
-		do_action( 'cliezoo_file_changes_requested', $row, $note, $actor );
-		return $service->present( $actor, (array) $service->repository()->find( (int) $row['id'] ) );
-	}
-
-	/**
-	 * Approves a file, or takes the approval back.
-	 *
-	 * @param Actor  $actor    Who decides.
-	 * @param string $uid      The file.
-	 * @param bool   $approved Approve (true) or take it back (false).
-	 * @return array<string, mixed>
-	 * @throws ActionError When it cannot be changed.
-	 */
-	public function approve( Actor $actor, string $uid, bool $approved ): array {
-		$service = $this->plugin->service( 'files' );
-		$row     = $service->load( $actor, $uid, Policy::UPDATE );
-		if ( ! empty( $row['locked'] ) ) {
-			throw ActionError::conflict( __( 'This file is locked, so it cannot be approved or unapproved.', 'cliezoo' ) );
-		}
-		$this->reviewable( $row );
-		$service->repository()->update(
-			(int) $row['id'],
-			array(
-				'approved_by' => $approved ? $actor->member_id : null,
-				'approved_at' => $approved ? gmdate( 'Y-m-d H:i:s' ) : null,
-				// Approving answers a request for changes.
-				'changes_by'  => null,
-				'changes_at'  => null,
-			)
-		);
-		do_action(
-			'cliezoo_audit',
-			$approved ? 'file_approved' : 'file_unapproved',
-			array(
-				'object_type' => 'files',
-				'object_id'   => (int) $row['id'],
-			)
-		);
-		/**
-		 * A file was approved or the approval was taken back.
-		 *
-		 * @param array $row      The file.
-		 * @param bool  $approved Whether it is approved now.
-		 * @param Actor $actor    Who decided.
-		 */
-		do_action( 'cliezoo_file_approval', $row, $approved, $actor );
-
-		return $service->present( $actor, (array) $service->repository()->find( (int) $row['id'] ) );
+	public static function reviewed( Plugin $plugin ): bool {
+		return null !== $plugin->actions()->get( 'files.approve' );
 	}
 
 	/**
@@ -267,8 +153,16 @@ final class Files {
 		$into    = '' === $folder ? null : $this->plugin->get( Folders::class )->editable( $actor, $folder );
 		$moved   = 0;
 		$locked  = array();
+		$refused = array();
 		foreach ( array_slice( $uids, 0, 200 ) as $uid ) {
-			$row = $service->load( $actor, (string) $uid, Policy::UPDATE );
+			// Each on its own: one the person may not change is said, and
+			// does not leave the rest half moved.
+			try {
+				$row = $service->load( $actor, (string) $uid, Policy::UPDATE );
+			} catch ( ActionError $error ) {
+				$refused[ (string) $uid ] = $error->getMessage();
+				continue;
+			}
 			if ( ! empty( $row['locked'] ) ) {
 				// A locked file says so rather than being skipped quietly.
 				$locked[] = (string) $row['name'];
@@ -285,8 +179,9 @@ final class Files {
 			++$moved;
 		}
 		return array(
-			'moved'  => $moved,
-			'locked' => $locked,
+			'moved'   => $moved,
+			'locked'  => $locked,
+			'refused' => (object) $refused,
 		);
 	}
 
@@ -431,7 +326,7 @@ final class Files {
 			$rows,
 			static fn( array $row ): bool => empty( $row['approved_at'] ) && 'ready' === (string) $row['status']
 		);
-		if ( $waiting && $actor->is_staff() ) {
+		if ( $waiting && $actor->is_staff() && self::reviewed( $this->plugin ) ) {
 			$out['lines'][] = sprintf(
 				/* translators: %d: number of files nobody has approved. */
 				_n( '%d file has not been approved.', '%d files have not been approved.', count( $waiting ), 'cliezoo' ),

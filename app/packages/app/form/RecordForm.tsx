@@ -67,6 +67,16 @@ export interface RecordFormProps {
 	scopeFor?: { board?: string; task?: string };
 	/** Long text fields written with formatting (markdown). */
 	rich?: string[];
+	/** Rich fields whose editor offers people to @mention (C-0327). */
+	mentions?: string[];
+	/** Rich fields that take pictures, by field key (C-0327). */
+	pictures?: Record<
+		string,
+		{
+			map: Record< string, string >;
+			upload: ( file: File ) => Promise< { uid: string; name: string } >;
+		}
+	>;
 	/**
 	 * Narrows a reference picker, by field key: `{ list: { filter: … } }`
 	 * offers only the lists of this board rather than every list there is.
@@ -135,6 +145,8 @@ function asDraft(
  * @param root0.custom
  * @param root0.scopeFor
  * @param root0.rich
+ * @param root0.mentions
+ * @param root0.pictures
  */
 export function RecordForm( {
 	entity,
@@ -151,6 +163,8 @@ export function RecordForm( {
 	custom = true,
 	scopeFor,
 	rich = [],
+	mentions = [],
+	pictures = {},
 }: RecordFormProps ) {
 	const meta = useEntityMeta( entity );
 	const client = useQueryClient();
@@ -545,6 +559,8 @@ export function RecordForm( {
 									error={ errors[ key ] }
 									refQuery={ refQueries?.[ key ] }
 									rich={ rich.includes( key ) }
+									mentions={ mentions.includes( key ) }
+									pictures={ pictures[ key ] }
 									onChange={ ( value ) => set( key, value ) }
 								/>
 							);

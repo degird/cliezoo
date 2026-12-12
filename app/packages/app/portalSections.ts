@@ -1,14 +1,14 @@
 /**
- * The portal sections, named and explained for the portal settings
- * screen. Add-ons register theirs with `registerPortalSection`; a
+ * The Free portal sections, named and explained for the portal settings
+ * screen. Pro and add-ons register theirs with `registerPortalSection`; a
  * section the server sends that nobody registered is still shown, by its
  * id, so a new server-side section is never hidden from the settings.
  */
 import { __ } from '@wordpress/i18n';
 import { humanise } from './list/cells';
 import {
+	fillPortalSections,
 	portalSection,
-	registerPortalSection,
 	type PortalSectionDef,
 } from './registry';
 
@@ -20,7 +20,10 @@ export function registerCorePortalSections(): void {
 		return;
 	}
 	done = true;
-	registerPortalSection( [
+	// Registered late, the first time a section is asked about, so one an
+	// add-on already named (Cliezoo Pro calls docs its knowledge base) stays
+	// as the add-on named it.
+	const own: PortalSectionDef[] = [
 		{
 			id: 'projects',
 			label: __( 'Projects', 'cliezoo' ),
@@ -66,27 +69,16 @@ export function registerCorePortalSections(): void {
 			order: 70,
 		},
 		{
-			id: 'requests',
-			label: __( 'Requests', 'cliezoo' ),
-			help: __(
-				'Requests they send you, and their progress.',
-				'cliezoo'
-			),
-			order: 80,
-		},
-		{
-			// Called what the client's own screen calls it. "Docs" sat five
-			// rows from "Documents" in the same list and meant something
-			// else entirely.
+			// Cliezoo Pro calls it what the client's own screen calls it, its
+			// knowledge base.
 			id: 'docs',
-			label: __( 'Knowledge base', 'cliezoo' ),
-			help: __(
-				'Knowledge base articles you publish to them.',
-				'cliezoo'
-			),
+			label: __( 'Shared docs', 'cliezoo' ),
+			help: __( 'Docs you share with them.', 'cliezoo' ),
 			order: 90,
 		},
-	] );
+	];
+	// Filled quietly: this runs inside the settings screen's render.
+	fillPortalSections( own );
 }
 
 /**

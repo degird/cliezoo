@@ -15,6 +15,7 @@ use Cliezoo\Platform\Auth\Sessions;
 use Cliezoo\Platform\Members\Invitations;
 use Cliezoo\Platform\Members\Members;
 use Cliezoo\Platform\Permissions\Actor;
+use Cliezoo\Platform\Permissions\Policy;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -29,6 +30,12 @@ if ( ! defined( 'ABSPATH' ) ) {
  * of them changes (cliezoo.md §6.6).
  */
 final class Contacts {
+
+	/**
+	 * How a contact reads dates, times and words, kept on their portal
+	 * account too: what the team sets for them is what they see.
+	 */
+	public const LOCAL = array( 'locale', 'time_format', 'week_start', 'timezone', 'date_format' );
 
 	/**
 	 * Plugin.
@@ -47,14 +54,91 @@ final class Contacts {
 	}
 
 	/**
+	 * People who look like the one being added, across the clients the
+	 * asker may see: by email, or by a name that starts the same (G-0537).
+	 *
+	 * @param Actor                $actor Who is asking.
+	 * @param array<string, mixed> $in    email, name.
+	 * @return array<int, array<string, mixed>>
+	 */
+	public function alike( Actor $actor, array $in ): array {
+		global $wpdb;
+		$email = strtolower( trim( (string) ( $in['email'] ?? '' ) ) );
+		$name  = trim( (string) ( $in['name'] ?? '' ) );
+		if ( '' === $email && mb_strlen( $name ) < 3 ) {
+			return array();
+		}
+		$service = $this->plugin->service( 'contacts' );
+		$table   = $service->entity()->table();
+		$found   = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery,PluginCheck.Security.DirectDB.UnescapedDBParameter -- A lookup across clients, filtered by policy below.
+			$wpdb->prepare(
+				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table from code.
+				"SELECT * FROM {$table} WHERE deleted_at IS NULL AND ( ( %s <> '' AND LOWER(email) = %s ) OR ( %s <> '' AND name LIKE %s ) ) ORDER BY id DESC LIMIT 50",
+				$email,
+				$email,
+				$name,
+				'' !== $name ? $wpdb->esc_like( $name ) . '%' : ''
+			),
+			ARRAY_A
+		);
+		$out = array();
+		foreach ( $found as $row ) {
+			if ( $this->plugin->policy()->can( $actor, Policy::VIEW, $service->entity(), $row ) ) {
+				$out[] = $service->present( $actor, $row );
+			}
+		}
+		return array_slice( $out, 0, 10 );
+	}
+
+	/**
 	 * Fills in what can be worked out: a mention handle, and the client's
 	 * own language and time zone for a person who has not said otherwise.
 	 *
 	 * @param array<string, mixed>      $data     Column data about to be saved.
 	 * @param array<string, mixed>|null $existing The current row, on update.
 	 * @return array<string, mixed>
+	 * @throws ActionError When a handle typed in is not one.
 	 */
 	public function fill( array $data, ?array $existing ): array {
+		// One person once at a client (G-0537): the same address added again
+		// is the same person, and two of them split the history in half.
+		$address = strtolower( trim( (string) ( $data['email'] ?? '' ) ) );
+		$client  = (int) ( $data['client_id'] ?? ( $existing['client_id'] ?? 0 ) );
+		if ( '' !== $address && $client > 0 && strtolower( (string) ( $existing['email'] ?? '' ) ) !== $address ) {
+			$same = $this->plugin->service( 'contacts' )->repository()->first(
+				array(
+					'client_id'  => $client,
+					'email'      => $address,
+					'deleted_at' => null,
+				)
+			);
+			if ( $same && (int) ( $existing['id'] ?? 0 ) !== (int) $same['id'] ) {
+				throw ActionError::conflict(
+					sprintf(
+						/* translators: %s: a person's name. */
+						__( '%s is already a contact here with that email.', 'cliezoo' ),
+						(string) $same['name']
+					)
+				);
+			}
+		}
+		// A handle typed in by hand is held to the same rule as one made
+		// here: "ada bell", or somebody else's "ada-bell", was saved as it
+		// was (F-0117).
+		$typed = isset( $data['handle'] ) ? trim( (string) $data['handle'] ) : '';
+		if ( '' !== $typed && (string) ( $existing['handle'] ?? '' ) !== $typed ) {
+			$typed = strtolower( ltrim( $typed, '@' ) );
+			if ( 1 !== preg_match( '/^[a-z0-9][a-z0-9_-]{1,39}$/', $typed ) ) {
+				throw ActionError::validation( __( 'A handle is letters, numbers, dashes and underscores, without spaces.', 'cliezoo' ) );
+			}
+			$taken  = $this->plugin->service( 'contacts' )->repository()->first( array( 'handle' => $typed ) );
+			$theirs = $taken ? (int) $taken['id'] : 0;
+			$mine   = (int) ( $existing['id'] ?? 0 );
+			if ( $taken && $theirs !== $mine ) {
+				throw ActionError::validation( __( 'Somebody else already has that handle.', 'cliezoo' ) );
+			}
+			$data['handle'] = $typed;
+		}
 		$name = (string) ( $data['name'] ?? ( $existing['name'] ?? '' ) );
 		if ( '' === (string) ( $data['handle'] ?? ( $existing['handle'] ?? '' ) ) && '' !== $name ) {
 			$data['handle'] = $this->unique_handle( $name, (int) ( $existing['id'] ?? 0 ) );
@@ -164,6 +248,28 @@ final class Contacts {
 				'invited_at'    => gmdate( 'Y-m-d H:i:s' ),
 			)
 		);
+		// How they read dates and words, set before they had an account,
+		// is on the account from the start rather than at the next edit.
+		$local = array_filter(
+			array_intersect_key( $contact, array_flip( self::LOCAL ) ),
+			static fn( $value ): bool => null !== $value && '' !== (string) $value
+		);
+		if ( $local && 'client' === (string) ( $member_row['kind'] ?? '' ) ) {
+			$this->plugin->service( 'members' )->repository()->update( (int) $member_row['id'], $local );
+			if ( isset( $local['locale'] ) ) {
+				Members::keep_locale( (int) $member_row['user_id'], (string) $local['locale'] );
+			}
+		}
+		// The handle they are known by here is the one they are mentioned
+		// by: the account took the email's first part, so "@ada-lovelace"
+		// on the contact was "@ada" in every conversation (F-0117).
+		$handle = (string) ( $contact['handle'] ?? '' );
+		if ( '' !== $handle && 'client' === (string) ( $member_row['kind'] ?? '' ) ) {
+			$other = $this->plugin->service( 'members' )->repository()->first( array( 'handle' => $handle ) );
+			if ( ! $other || (int) $other['id'] === (int) $member_row['id'] ) {
+				$this->plugin->service( 'members' )->repository()->update( (int) $member_row['id'], array( 'handle' => $handle ) );
+			}
+		}
 		// A preset chosen before they had an account takes effect now.
 		if ( ! empty( $contact['notification_preset'] ) && isset( $this->plugin->active_modules()['notifications'] ) ) {
 			$this->plugin->get( \Cliezoo\Platform\Notifications\Notifier::class )->save_prefs( $member_row, array( 'preset' => (string) $contact['notification_preset'] ) );
@@ -253,19 +359,34 @@ final class Contacts {
 		if ( ! $member ) {
 			throw ActionError::conflict( __( 'This contact has no portal account yet.', 'cliezoo' ) );
 		}
-		$this->plugin->service( 'members' )->repository()->update(
-			(int) $member['id'],
-			array(
-				'status'         => $active ? 'active' : 'deactivated',
-				'deactivated_at' => $active ? null : gmdate( 'Y-m-d H:i:s' ),
-			)
-		);
+		// The client's own switch is the one above this: turning one person
+		// back on while it is off let them into a portal that is closed, as
+		// an invitation there is refused.
+		if ( $active ) {
+			$client = $this->plugin->service( 'clients' )->repository()->find( (int) ( $contact['client_id'] ?? 0 ) );
+			if ( ! $client || ! (int) $client['portal_active'] ) {
+				throw ActionError::conflict( __( 'This client\'s portal is switched off. Turn it on first.', 'cliezoo' ) );
+			}
+		}
 		$this->plugin->service( 'contacts' )->repository()->update(
 			(int) $contact['id'],
 			array( 'portal_status' => $active ? 'active' : 'deactivated' )
 		);
-		if ( ! $active ) {
-			$this->plugin->get( Sessions::class )->destroy_all( (int) $member['user_id'] );
+		// Access is per contact. One account can be the way in to two
+		// clients; switching one off closed the account and ended every
+		// session, and the person lost the other client too (F-0114). The
+		// account closes only when no contact keeps it open.
+		if ( $active || ! $this->still_open( (int) $member['id'] ) ) {
+			$this->plugin->service( 'members' )->repository()->update(
+				(int) $member['id'],
+				array(
+					'status'         => $active ? 'active' : 'deactivated',
+					'deactivated_at' => $active ? null : gmdate( 'Y-m-d H:i:s' ),
+				)
+			);
+			if ( ! $active ) {
+				$this->plugin->get( Sessions::class )->destroy_all( (int) $member['user_id'] );
+			}
 		}
 		$this->plugin->get( Members::class )->flush();
 		do_action(
@@ -277,6 +398,22 @@ final class Contacts {
 			)
 		);
 		return $this->present( (int) $contact['id'], $actor );
+	}
+
+	/**
+	 * Whether an account is still somebody's way in to a client: a contact
+	 * of theirs with access on.
+	 *
+	 * @param int $member_id Account.
+	 * @return bool
+	 */
+	private function still_open( int $member_id ): bool {
+		return null !== $this->plugin->service( 'contacts' )->repository()->first(
+			array(
+				'member_id'     => $member_id,
+				'portal_status' => 'active',
+			)
+		);
 	}
 
 	/**
@@ -307,6 +444,9 @@ final class Contacts {
 				continue;
 			}
 			$repository->update( (int) $contact['id'], array( 'portal_status' => $active ? 'active' : 'client_off' ) );
+			if ( ! $active && $this->still_open( (int) $member['id'] ) ) {
+				continue;
+			}
 			$this->plugin->service( 'members' )->repository()->update(
 				(int) $member['id'],
 				array(

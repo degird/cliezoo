@@ -44,6 +44,19 @@ final class Numbering {
 	);
 
 	/**
+	 * Series handed out when a record is issued rather than when it is
+	 * made: series => the entity whose `number` it fills. Their entities
+	 * name no series (a draft must not use up a number), so the entity
+	 * registry alone does not know them, and neither the numbering screen
+	 * nor the repair after a restore reached invoices or documents.
+	 *
+	 * @return array<string, string>
+	 */
+	public static function issued(): array {
+		return array( 'INV' => 'invoices' ) + array_fill_keys( array_values( \Cliezoo\Platform\Documents\DocumentsModule::kinds() ), 'documents' );
+	}
+
+	/**
 	 * Sequences table.
 	 *
 	 * @return string
@@ -120,6 +133,17 @@ final class Numbering {
 	}
 
 	/**
+	 * Whether a pattern says the year, so a count that starts again each
+	 * year still gives numbers nobody has had.
+	 *
+	 * @param string $pattern The pattern.
+	 * @return bool
+	 */
+	public static function has_year( string $pattern ): bool {
+		return str_contains( $pattern, '{YYYY}' ) || str_contains( $pattern, '{YY}' );
+	}
+
+	/**
 	 * Whether a pattern makes numbers: exactly one run of {#…} for the
 	 * counter (1 to 12 digits), and no token this class does not fill in.
 	 * An unknown token would be printed as it stands on every record.
@@ -146,7 +170,9 @@ final class Numbering {
 		global $wpdb;
 		$config = $this->get( $series );
 		$period = wp_date( 'Y', $now ?? time() );
-		if ( $config['yearly_reset'] && $config['period'] !== $period ) {
+		// Only a number with the year in it starts again: without one, the
+		// first of the new year is a number already on a record.
+		if ( $config['yearly_reset'] && $config['period'] !== $period && self::has_year( (string) $config['pattern'] ) ) {
 			// Only the first request of the new year resets (guarded by the period value).
 			$wpdb->query( $wpdb->prepare( "UPDATE {$this->table()} SET next_value = 1, period = %s WHERE series = %s AND period <> %s", $period, $series, $period ) );
 		}
@@ -186,12 +212,20 @@ final class Numbering {
 	/**
 	 * Preview of the next number without allocating it.
 	 *
-	 * @param string $series Series.
+	 * @param string   $series Series.
+	 * @param int|null $now    Unix time (tests).
 	 * @return string
 	 */
-	public function preview( string $series ): string {
+	public function preview( string $series, ?int $now = null ): string {
 		$config = $this->get( $series );
-		return $this->format( $config, $config['next_value'] );
+		// The number next() would hand out: in a new year, a series that
+		// starts again starts at one, and the preview said otherwise.
+		$value = (int) $config['next_value'];
+		$year  = (string) wp_date( 'Y', $now ?? time() );
+		if ( $config['yearly_reset'] && $year !== (string) $config['period'] && self::has_year( (string) $config['pattern'] ) ) {
+			$value = 1;
+		}
+		return $this->format( $config, $value, $now );
 	}
 
 	/**
@@ -222,6 +256,17 @@ final class Numbering {
 			$this->repair( $entity->series, $table );
 			++$checked;
 		}
+		foreach ( self::issued() as $series => $name ) {
+			if ( ! $entities->has( $name ) || ! $entities->get( $name )->has_column( 'number' ) ) {
+				continue;
+			}
+			$table = $entities->get( $name )->table();
+			if ( $table !== $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) ) ) {
+				continue;
+			}
+			$this->repair( $series, $table );
+			++$checked;
+		}
 		return $checked;
 	}
 
@@ -238,7 +283,8 @@ final class Numbering {
 		$prefix = $this->format( $config, 0 );
 		$prefix = rtrim( $prefix, '0' );
 		$like   = $wpdb->esc_like( $prefix ) . '%';
-		$max    = $wpdb->get_var( $wpdb->prepare( 'SELECT MAX(CAST(SUBSTRING(number, %d) AS UNSIGNED)) FROM %i WHERE number LIKE %s', strlen( $prefix ) + 1, $table, $like ) );
+		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
+		$max = $wpdb->get_var( $wpdb->prepare( "SELECT MAX(CAST(SUBSTRING(number, %d) AS UNSIGNED)) FROM {$table} WHERE number LIKE %s", strlen( $prefix ) + 1, $like ) );
 		if ( null !== $max && (int) $max >= $config['next_value'] ) {
 			$wpdb->update( $this->table(), array( 'next_value' => (int) $max + 1 ), array( 'series' => $series ) );
 		}

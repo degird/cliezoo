@@ -62,6 +62,19 @@ final class RecordsModule extends BaseModule {
 		$this->plugin = $plugin;
 		$plugin->container()->set( Comments::class, static fn(): Comments => new Comments( $plugin ) );
 		add_filter( 'cliezoo_entity_verbs', array( $this, 'verbs' ), 10, 2 );
+		// Share links' tokens are re-encrypted with the rest when the
+		// site's key changes.
+		add_filter(
+			'cliezoo_secret_locations',
+			static function ( array $locations ) use ( $plugin ): array {
+				$locations[] = array(
+					$plugin->entities()->get( 'public_links' )->table(),
+					'token_cipher',
+					static fn( array $row ): string => PublicLinks::context( (int) $row['id'] ),
+				);
+				return $locations;
+			}
+		);
 		add_filter(
 			'cliezoo_present_comments',
 			static fn( array $out, Entity $entity, array $rows, Actor $actor ): array => $plugin->get( Comments::class )->present( $out, $rows, $actor ),
@@ -155,6 +168,8 @@ final class RecordsModule extends BaseModule {
 		);
 		add_action( 'cliezoo_record_purging', array( $this, 'purge_attached' ), 10, 2 );
 		LinkActions::hooks( $plugin );
+		// Deleting a project, board, folder or deal asks about what is inside.
+		Children::hooks( $plugin );
 	}
 
 	/**
@@ -497,11 +512,21 @@ final class RecordsModule extends BaseModule {
 		if ( 'notes' === $type && ! $actor->is_staff() ) {
 			throw ActionError::forbidden();
 		}
-		$input   = array_intersect_key( $in, array_flip( $fields ) );
-		$data    = array(
+		$input = array_intersect_key( $in, array_flip( $fields ) );
+		$data  = array(
 			'object_type' => $parent->name,
 			'object_id'   => (int) $row['id'],
 		);
+		// A to-do raised from an activity item says which one: the uid was
+		// taken and dropped, so it never did (G-0539). Only an item about
+		// the same record, which is all its uid can stand for here.
+		if ( 'todos' === $type && '' !== (string) ( $in['activity'] ?? '' ) ) {
+			$item = $this->plugin->service( 'activity' )->repository()->find_by_uid( (string) $in['activity'] );
+			if ( ! $item || (string) $item['object_type'] !== $parent->name || (int) $item['object_id'] !== (int) $row['id'] ) {
+				throw ActionError::validation( __( 'That activity is not about this record.', 'cliezoo' ) );
+			}
+			$data['activity_id'] = (int) $item['id'];
+		}
 		$service = $this->plugin->service( $type );
 		$created = $service->create_row( $actor, array_merge( $input, $data ) );
 		do_action( 'cliezoo_' . $type . '_added', $created, $parent, $row, $actor );

@@ -19,6 +19,7 @@ import {
 	formatDate,
 	formatMoney,
 	getBoot,
+	useModule,
 	useQuery,
 	useRecord,
 	type ApiError,
@@ -41,6 +42,7 @@ import { NotesPanel, TodosPanel } from '../../packages/app/record/NotesPanel';
 import { RecordForm } from '../../packages/app/form/RecordForm';
 import { ConvertLead } from './ConvertLead';
 import { MergeLead } from './MergeLead';
+import { EmailThem } from '../emails/EmailThem';
 import { RemindersCard } from '../../packages/app/record/RemindersPanel';
 
 type Lead = Record< string, unknown > & { uid: string; name: string };
@@ -114,6 +116,9 @@ export default function LeadScreen() {
 	const [ editing, setEditing ] = useState( false );
 	const [ converting, setConverting ] = useState( false );
 	const [ merging, setMerging ] = useState( false );
+	// A meeting with them, put in the calendar from here (C-0157).
+	const [ meeting, setMeeting ] = useState( false );
+	const calendar = useModule( 'calendar' );
 	const [ saying, setSaying ] = useState( false );
 	const [ kind, setKind ] = useState( 'call' );
 	const [ said, setSaid ] = useState( '' );
@@ -215,6 +220,11 @@ export default function LeadScreen() {
 				}
 				actions={
 					<>
+						<EmailThem
+							about="leads"
+							uid={ uid }
+							to={ String( record?.email ?? '' ) }
+						/>
 						<Slot name="lead.sidebar" variant="chip" />
 						{ !! record && ! became && (
 							<Button
@@ -257,6 +267,9 @@ export default function LeadScreen() {
 										if ( 'merge' === String( key ) ) {
 											setMerging( true );
 										}
+										if ( 'meeting' === String( key ) ) {
+											setMeeting( true );
+										}
 									} }
 								>
 									<MenuItem id="edit">
@@ -268,6 +281,14 @@ export default function LeadScreen() {
 											'cliezoo'
 										) }
 									</MenuItem>
+									{ calendar && (
+										<MenuItem id="meeting">
+											{ __(
+												'Schedule a meeting',
+												'cliezoo'
+											) }
+										</MenuItem>
+									) }
 								</Menu>
 							</MenuTrigger>
 						) }
@@ -287,7 +308,7 @@ export default function LeadScreen() {
 								{ __( 'This one said yes.', 'cliezoo' ) }{ ' ' }
 								<RouterLink
 									to={ `/clients/${ became.uid }` }
-									className="text-accent-fg hover:underline"
+									className="text-accent-fg underline"
 								>
 									{ became.label }
 								</RouterLink>
@@ -334,7 +355,7 @@ export default function LeadScreen() {
 										{ at > 0 ? ', ' : '' }
 										<RouterLink
 											to={ `/leads/${ one.uid }` }
-											className="text-accent-fg hover:underline"
+											className="text-accent-fg underline"
 										>
 											{ one.name }
 										</RouterLink>
@@ -452,6 +473,43 @@ export default function LeadScreen() {
 						) }
 					/>
 				</div>
+			</Dialog>
+
+			<Dialog
+				isOpen={ meeting }
+				onOpenChange={ ( open: boolean ) =>
+					! open && setMeeting( false )
+				}
+				title={ __( 'Schedule a meeting', 'cliezoo' ) }
+			>
+				{ !! record && (
+					<RecordForm
+						entity="events"
+						fixed={ { lead: uid } }
+						fill={ {
+							title: sprintf(
+								/* translators: %s: who the meeting is with. */
+								__( 'Meeting with %s', 'cliezoo' ),
+								String( record.name ?? '' )
+							),
+						} }
+						sections={ [
+							{ fields: [ 'title', 'starts_at', 'ends_at' ] },
+							{ fields: [ 'notes' ] },
+						] }
+						submitLabel={ __(
+							'Put it in the calendar',
+							'cliezoo'
+						) }
+						onCancel={ () => setMeeting( false ) }
+						onSaved={ () => {
+							toast.success(
+								__( 'In the calendar.', 'cliezoo' )
+							);
+							setMeeting( false );
+						} }
+					/>
+				) }
 			</Dialog>
 
 			<Dialog

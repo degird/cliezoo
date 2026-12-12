@@ -136,6 +136,22 @@ final class CustomFieldsModule extends BaseModule {
 			10,
 			4
 		);
+		// A field with a default starts there on a record made without it:
+		// the default was kept, and only ever used to excuse "required".
+		add_action(
+			'cliezoo_record_created',
+			static function ( Entity $entity, array $row, Actor $actor, array $input = array() ) use ( $service ): void {
+				if ( ! $entity->custom_fields || empty( $row['id'] ) ) {
+					return;
+				}
+				$defaults = $service()->defaults_for( $entity, $row, $input );
+				if ( $defaults ) {
+					$service()->save( $entity, $row, $defaults, $actor );
+				}
+			},
+			10,
+			4
+		);
 		add_filter(
 			'cliezoo_present',
 			static function ( array $out, Entity $entity, array $rows, Actor $actor ) use ( $service ): array {
@@ -203,6 +219,25 @@ final class CustomFieldsModule extends BaseModule {
 						)
 						->rest( 'GET', '/custom-fields/types' )
 						->readonly()
+				);
+				// One request for a new order, so a field that cannot be
+				// moved does not leave the others half-moved (C-0334).
+				$registry->add(
+					\Cliezoo\Core\Actions\Op::make( 'custom_fields.reorder', __( 'Put custom fields in order', 'cliezoo' ) )
+						->input(
+							array(
+								'uids' => array(
+									'type'     => 'array',
+									'items'    => \Cliezoo\Core\Actions\Op::uid(),
+									'required' => true,
+									'minItems' => 1,
+									'maxItems' => 500,
+								),
+							)
+						)
+						->allow( static fn( Actor $a ): bool => $a->is_admin() || $a->allows( 'settings_custom_fields' ) || $a->allows( 'settings_general' ) )
+						->run( static fn( Actor $a, array $in ): array => $plugin->get( CustomFields::class )->reorder( $a, (array) $in['uids'] ) )
+						->rest( 'POST', '/custom-fields/order' )
 				);
 			}
 		);

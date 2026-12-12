@@ -121,10 +121,10 @@ final class PublicLinks {
 			throw ActionError::validation( __( 'A short address is three to forty letters, numbers and single dashes, such as work-with-us.', 'cliezoo' ) );
 		}
 		global $wpdb;
-		$table = esc_sql( $plugin->entities()->get( $entity )->table() );
+		$table = $plugin->entities()->get( $entity )->table();
 		// Deleted ones count too: their address stays theirs until they are
 		// gone for good, so a restored page does not lose it.
-		$taken = (int) $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$table} WHERE slug = %s AND id <> %d LIMIT 1", $slug, (int) ( $existing['id'] ?? 0 ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table from code.
+		$taken = (int) $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$table} WHERE slug = %s AND id <> %d LIMIT 1", $slug, (int) ( $existing['id'] ?? 0 ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table from code.
 		if ( $taken > 0 ) {
 			throw ActionError::validation( __( 'That short address is already in use.', 'cliezoo' ) );
 		}
@@ -189,12 +189,41 @@ final class PublicLinks {
 	 * @param Actor                $actor Actor.
 	 * @param array<string, mixed> $in    object_type, uid, purpose, expires_at, passcode, allow_download, require_email.
 	 * @return array<string, mixed>
+	 * @throws ActionError When the purpose does not fit the record.
 	 */
 	public function create( Actor $actor, array $in ): array {
 		list( $entity, $row ) = $this->parent( $actor, (string) $in['object_type'], (string) $in['uid'], Policy::SHARE );
-		$token                = $this->plugin->get( Vault::class )->token( 32 );
-		$passcode             = (string) ( $in['passcode'] ?? '' );
-		$link                 = $this->plugin->service( 'public_links' )->repository()->insert(
+		// A purpose names the public page that opens the link, and that page
+		// reads the record by its number. An "invoice" link made on a client
+		// opened the invoice with the client's number: anybody who could
+		// share anything could hand out any invoice, payable.
+		$purpose = (string) ( $in['purpose'] ?? 'share' );
+		/**
+		 * The kinds of record each public page opens: purpose => entity names.
+		 *
+		 * @param array<string, string[]> $types Purpose => entities.
+		 */
+		$types = (array) apply_filters(
+			'cliezoo_link_purpose_types',
+			array(
+				'invoice'  => array( 'invoices' ),
+				'document' => array( 'documents' ),
+				'sign'     => array( 'document_signers' ),
+				'calendar' => array( 'members' ),
+				'form'     => array( 'forms' ),
+				'answers'  => array( 'forms' ),
+				'booking'  => array( 'meeting_types', 'meetings' ),
+			)
+		);
+		if ( isset( $types[ $purpose ] ) && ! in_array( $entity->name, (array) $types[ $purpose ], true ) ) {
+			throw ActionError::validation(
+				__( 'A link of this kind cannot be made for this record.', 'cliezoo' ),
+				array( 'purpose' => __( 'A link of this kind cannot be made for this record.', 'cliezoo' ) )
+			);
+		}
+		$token    = $this->plugin->get( Vault::class )->token( 32 );
+		$passcode = (string) ( $in['passcode'] ?? '' );
+		$link     = $this->plugin->service( 'public_links' )->repository()->insert(
 			array(
 				'object_type'    => $entity->name,
 				'object_id'      => (int) $row['id'],
@@ -332,12 +361,17 @@ final class PublicLinks {
 			if ( null !== ( $link['revoked_at'] ?? null ) ) {
 				continue;
 			}
+			// Nor one that has run out: it showed as published and the page
+			// it framed said "expired" (G-0382).
+			if ( ! empty( $link['expires_at'] ) && strtotime( (string) $link['expires_at'] . ' UTC' ) <= time() ) {
+				continue;
+			}
 			// Read the way address() reads it — the token itself rather than
 			// the address it sits in, because an address can be written more
 			// than one way and the token cannot.
 			$token = $this->plugin->get( Vault::class )->decrypt(
 				isset( $link['token_cipher'] ) ? (string) $link['token_cipher'] : null,
-				'link:' . (int) $link['id'] . ':token'
+				self::context( (int) $link['id'] )
 			);
 			if ( null === $token || '' === $token ) {
 				continue;
@@ -358,7 +392,17 @@ final class PublicLinks {
 	 * @return string
 	 */
 	private function keep( int $id, string $token ): string {
-		return $this->plugin->get( Vault::class )->encrypt( $token, 'link:' . $id . ':token' );
+		return $this->plugin->get( Vault::class )->encrypt( $token, self::context( $id ) );
+	}
+
+	/**
+	 * What a link's token is sealed against: its row.
+	 *
+	 * @param int $id The link's row id.
+	 * @return string
+	 */
+	public static function context( int $id ): string {
+		return 'link:' . $id . ':token';
 	}
 
 	/**
@@ -373,7 +417,7 @@ final class PublicLinks {
 		}
 		$token = $this->plugin->get( Vault::class )->decrypt(
 			isset( $link['token_cipher'] ) ? (string) $link['token_cipher'] : null,
-			'link:' . (int) $link['id'] . ':token'
+			self::context( (int) $link['id'] )
 		);
 		return null === $token || '' === $token
 			? ''
@@ -573,17 +617,28 @@ final class PublicLinks {
 	 */
 	public function present( array $link ): array {
 		$expired = ! empty( $link['expires_at'] ) && strtotime( (string) $link['expires_at'] . ' UTC' ) < time();
-		return array(
-			'uid'            => (string) $link['uid'],
-			'purpose'        => (string) $link['purpose'],
-			'expires_at'     => Serializer::iso( $link['expires_at'] ?? null ),
-			'has_passcode'   => ! empty( $link['passcode_hash'] ),
-			'allow_download' => (bool) $link['allow_download'],
-			'require_email'  => (bool) ( $link['require_email'] ?? false ),
-			'view_count'     => (int) ( $link['view_count'] ?? 0 ),
-			'last_viewed_at' => Serializer::iso( $link['last_viewed_at'] ?? null ),
-			'status'         => null !== ( $link['revoked_at'] ?? null ) ? 'revoked' : ( $expired ? 'expired' : 'active' ),
-			'created_at'     => Serializer::iso( $link['created_at'] ?? null ),
+		/**
+		 * A public link as the screen sees it; an add-on adds what it keeps on
+		 * the link (never the token).
+		 *
+		 * @param array<string, mixed> $out  What is shown.
+		 * @param array<string, mixed> $link The link.
+		 */
+		return (array) apply_filters(
+			'cliezoo_public_link_present',
+			array(
+				'uid'            => (string) $link['uid'],
+				'purpose'        => (string) $link['purpose'],
+				'expires_at'     => Serializer::iso( $link['expires_at'] ?? null ),
+				'has_passcode'   => ! empty( $link['passcode_hash'] ),
+				'allow_download' => (bool) $link['allow_download'],
+				'require_email'  => (bool) ( $link['require_email'] ?? false ),
+				'view_count'     => (int) ( $link['view_count'] ?? 0 ),
+				'last_viewed_at' => Serializer::iso( $link['last_viewed_at'] ?? null ),
+				'status'         => null !== ( $link['revoked_at'] ?? null ) ? 'revoked' : ( $expired ? 'expired' : 'active' ),
+				'created_at'     => Serializer::iso( $link['created_at'] ?? null ),
+			),
+			$link
 		);
 	}
 }

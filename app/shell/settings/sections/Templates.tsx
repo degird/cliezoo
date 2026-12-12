@@ -88,7 +88,8 @@ export default function Templates() {
 						onChange={ setQuery }
 					/>
 				</div>
-				{ /* Where an add-on's template tools go. */ }
+				{ /* Where Pro's template builder goes, and until then the
+				     badge that says so. */ }
 				<Slot name="templates.toolbar" variant="chip" />
 			</div>
 
@@ -123,7 +124,7 @@ export default function Templates() {
 								key={ `${ row.kind }:${ row.uid }` }
 								className="flex flex-wrap items-center gap-2 px-3 py-2.5"
 							>
-								<span className="min-w-0 flex-1">
+								<span className="min-w-0 flex-1 basis-48">
 									<span className="block truncate text-sm font-medium text-fg">
 										{ row.name }
 									</span>
@@ -156,7 +157,7 @@ export default function Templates() {
 								{ !! row.where && (
 									<Link
 										to={ `/${ row.where }` }
-										className="shrink-0 text-sm text-accent underline-offset-2 hover:underline"
+										className="shrink-0 text-sm text-accent-fg underline-offset-2 hover:underline"
 									>
 										{ __( 'Where it lives', 'cliezoo' ) }
 									</Link>

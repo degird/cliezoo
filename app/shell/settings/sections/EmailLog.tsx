@@ -168,7 +168,9 @@ export default function EmailLog() {
 											row.sent_at ?? row.created_at ?? ''
 										) }
 									</td>
-									<td className="px-3 py-2">
+									{ /* A provider's error can carry a long address or JSON with no
+									     spaces; it wraps anywhere rather than widening the table. */ }
+									<td className="min-w-64 px-3 py-2">
 										<Badge
 											tone={
 												TONE[ row.status ] ?? 'neutral'
@@ -193,7 +195,7 @@ export default function EmailLog() {
 											</Button>
 										) }
 										{ !! row.error && (
-											<span className="ms-2 text-xs text-danger">
+											<span className="ms-2 text-xs text-danger wrap-anywhere">
 												{ row.error }
 											</span>
 										) }

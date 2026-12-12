@@ -125,6 +125,7 @@ final class EntityService {
 		 * @param Actor     $actor Actor.
 		 */
 		do_action( 'cliezoo_' . $this->entity->name . '_list_query', $query, $actor );
+		self::refuse_unseen( $this->entity, $query, $actor );
 		$result = $this->repository->list( $query, $this->policy->scope( $actor, $this->entity ) );
 		return array(
 			'data' => $this->serializer->present_many( $this->entity, $result['rows'], $actor, $fields ),
@@ -137,6 +138,42 @@ final class EntityService {
 				static fn( $value ): bool => null !== $value
 			),
 		);
+	}
+
+	/**
+	 * Refuses a list sorted or filtered by a field this person is not shown.
+	 * The rows would come back without it, but in its order, or only those
+	 * over an amount: a budget nobody may read, found by bisecting.
+	 *
+	 * @param Entity    $entity Entity.
+	 * @param ListQuery $query  Query.
+	 * @param Actor     $actor  Actor.
+	 * @return void
+	 * @throws ActionError When it names such a field.
+	 */
+	public static function refuse_unseen( Entity $entity, ListQuery $query, Actor $actor ): void {
+		$keys = array_map( static fn( string $part ): string => ltrim( trim( $part ), '-' ), explode( ',', $query->sort ) );
+		$walk = static function ( $node ) use ( &$walk, &$keys ): void {
+			if ( ! is_array( $node ) ) {
+				return;
+			}
+			if ( isset( $node['field'] ) && is_string( $node['field'] ) ) {
+				$keys[] = $node['field'];
+			}
+			foreach ( $node as $child ) {
+				if ( is_array( $child ) ) {
+					$walk( $child );
+				}
+			}
+		};
+		$walk( $query->filter );
+		foreach ( array_unique( $keys ) as $key ) {
+			$column = '' === $key ? null : $entity->column_for_key( $key );
+			$field  = $column ? $entity->field( $column ) : null;
+			if ( $field && ! $actor->sees_field( $entity, $column, $field ) ) {
+				throw ActionError::validation( __( 'This list cannot be sorted or filtered by that field.', 'cliezoo' ) );
+			}
+		}
 	}
 
 	/**
@@ -365,6 +402,29 @@ final class EntityService {
 	}
 
 	/**
+	 * Throws exactly what update() would throw for this change, without
+	 * writing it: the same checks and filters, for a preview.
+	 *
+	 * @param Actor                $actor Actor.
+	 * @param string               $uid   Uid.
+	 * @param array<string, mixed> $input Input (REST keys).
+	 * @return void
+	 * @throws ActionError When it would be refused.
+	 */
+	public function would_accept_change( Actor $actor, string $uid, array $input ): void {
+		$row  = $this->load( $actor, $uid, Policy::UPDATE );
+		$data = $this->serializer->to_columns( $this->entity, $input, $actor );
+		$data = $this->resolve_references( $actor, $data );
+		$this->check_required( array_merge( $row, $data ), array_keys( $data ) );
+		$this->check_lists( $data );
+
+		/** This filter is documented in write_columns(). */
+		$data = (array) apply_filters( 'cliezoo_' . $this->entity->name . '_before_update', $data, $row, $actor, $input );
+		/** This filter is documented in create_row(). */
+		apply_filters( 'cliezoo_record_before_save', $data, $this->entity, $input, $row, $actor );
+	}
+
+	/**
 	 * Updates a record.
 	 *
 	 * @param Actor                $actor    Actor.
@@ -395,6 +455,12 @@ final class EntityService {
 		}
 		$data = $this->serializer->to_columns( $this->entity, $input, $actor );
 		$data = $this->resolve_references( $actor, $data );
+		// Moving a child row under another parent changes that parent too:
+		// the same check as creating it there (only seeing it is not enough).
+		$parent_column = (string) ( $this->entity->parent[1] ?? '' );
+		if ( '' !== $parent_column && array_key_exists( $parent_column, $data ) && (string) ( $row[ $parent_column ] ?? '' ) !== (string) $data[ $parent_column ] ) {
+			$this->policy->authorize_parent( $actor, $this->entity, array_merge( $row, $data ) );
+		}
 		return $this->write_columns( $actor, $row, $data, $input );
 	}
 
@@ -599,7 +665,8 @@ final class EntityService {
 		$left   = 0;
 		$after  = 0;
 		while ( true ) {
-			$rows = $this->repository->batch( $after, 100, true );
+			// Only the trash: walking the live rows too read the whole table.
+			$rows = $this->repository->batch( $after, 100, true, true );
 			if ( ! $rows ) {
 				break;
 			}

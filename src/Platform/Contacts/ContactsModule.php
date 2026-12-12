@@ -11,6 +11,7 @@ namespace Cliezoo\Platform\Contacts;
 
 use Cliezoo\Core\Actions\ActionRegistry;
 use Cliezoo\Core\BaseModule;
+use Cliezoo\Core\Actions\ActionError;
 use Cliezoo\Core\Data\Entity;
 use Cliezoo\Core\Data\Field;
 use Cliezoo\Core\Plugin;
@@ -90,7 +91,7 @@ final class ContactsModule extends BaseModule {
 					// Everything about the portal is written here and mirrored
 					// on the member row, because permission queries read this
 					// table and must not join to find out who may sign in.
-					'portal_status'       => Field::enum( array( 'none', 'requested', 'invited', 'active', 'deactivated', 'client_off' ) )->default( 'none' )->filterable()->label( __( 'Portal access', 'cliezoo' ) ),
+					'portal_status'       => Field::enum( array( 'none', 'requested', 'invited', 'active', 'deactivated', 'client_off' ) )->default( 'none' )->readonly()->filterable()->label( __( 'Portal access', 'cliezoo' ) ),
 					'portal_role'         => Field::enum( array( 'client_admin', 'client_member', 'client_viewer' ) )->default( 'client_member' )->filterable()->label( __( 'Portal role', 'cliezoo' ) ),
 					'notification_preset' => Field::enum( array( 'default', 'everything', 'important', 'messages_mentions', 'nothing' ) )->label( __( 'Email notifications', 'cliezoo' ) ),
 					'invited_at'          => Field::datetime()->readonly(),
@@ -113,6 +114,7 @@ final class ContactsModule extends BaseModule {
 					'custom_fields' => true,
 					'searchable'    => true,
 					'title_field'   => 'name',
+					'path'          => 'contacts/{uid}',
 					'default_sort'  => 'name',
 					'indexes'       => array(
 						'client' => array( 'client_id', 'portal_status' ),
@@ -223,6 +225,14 @@ final class ContactsModule extends BaseModule {
 				if ( 'members' !== $entity->name ) {
 					return $scope;
 				}
+				// With the portal not showing their colleagues, anybody but
+				// the client's admin reads only their own account. The switch
+				// hid colleagues on the portal's own page while GET /members
+				// still gave their names and addresses (D-0283).
+				if ( ! $actor->is_client_admin() && isset( $plugin->active_modules()['portal'] )
+					&& empty( $plugin->get( \Cliezoo\Platform\Portal\Portal::class )->settings_for( (int) $actor->active_client_id )['show_contacts'] ) ) {
+					return array( 't.id = %d', array( $actor->member_id ) );
+				}
 				$contacts = $plugin->entities()->get( 'contacts' )->table();
 				return array(
 					"( t.id = %d OR t.id IN ( SELECT c.member_id FROM {$contacts} c WHERE c.client_id = %d AND c.member_id IS NOT NULL AND c.deleted_at IS NULL ) )",
@@ -231,6 +241,40 @@ final class ContactsModule extends BaseModule {
 			},
 			10,
 			3
+		);
+
+		// Who may use a portal, as whom, and into which company, is decided by
+		// whoever may let people in. The role and the company were ordinary
+		// fields: anybody who could edit a contact made a portal user its
+		// admin, or moved them so they could open another client's portal.
+		add_filter(
+			'cliezoo_record_before_save',
+			static function ( array $data, Entity $entity, array $input, ?array $existing, $actor = null ): array {
+				if ( 'contacts' !== $entity->name || null === $existing || empty( $existing['member_id'] ) ) {
+					return $data;
+				}
+				if ( ! $actor instanceof \Cliezoo\Platform\Permissions\Actor || $actor->is_system() ) {
+					return $data;
+				}
+				$was    = (string) ( $existing['portal_role'] ?? '' );
+				$from   = (int) ( $existing['client_id'] ?? 0 );
+				$role   = array_key_exists( 'portal_role', $input ) && $was !== (string) $input['portal_role'];
+				$moving = array_key_exists( 'client_id', $data ) && $from !== (int) $data['client_id'];
+				// A portal account's role, or the company it opens, is changed
+				// in the app only, never through an API key or an agent.
+				if ( ( $role || $moving ) && \Cliezoo\Platform\Auth\ApiAccess::is_remote( $actor ) ) {
+					throw \Cliezoo\Platform\Auth\ApiAccess::in_app_refusal();
+				}
+				if ( $actor->is_admin() || $actor->allows( 'clients_invite' ) ) {
+					return $data;
+				}
+				if ( $role || $moving ) {
+					throw ActionError::forbidden();
+				}
+				return $data;
+			},
+			10,
+			5
 		);
 
 		// A contact's portal role is their account's role: changing one
@@ -279,7 +323,7 @@ final class ContactsModule extends BaseModule {
 						$plugin->get( \Cliezoo\Platform\Notifications\Notifier::class )->save_prefs( $member, array( 'preset' => (string) $row['notification_preset'] ) );
 					}
 				}
-				foreach ( array( 'locale', 'time_format', 'week_start', 'timezone' ) as $column ) {
+				foreach ( Contacts::LOCAL as $column ) {
 					if ( (string) ( $row[ $column ] ?? '' ) !== (string) ( $before[ $column ] ?? '' ) ) {
 						$changed[ $column ] = $row[ $column ] ?? null;
 					}
@@ -339,6 +383,10 @@ final class ContactsModule extends BaseModule {
 			static function ( array $out, Entity $entity, array $rows, Actor $actor ) use ( $plugin ): array {
 				$contacts = $plugin->get( Contacts::class );
 				$files    = $plugin->service( 'files' );
+				// The page's accounts and pictures, one query each rather
+				// than two per contact.
+				$members = $actor->is_staff() ? $plugin->service( 'members' )->repository()->find_many( array_column( $rows, 'member_id' ) ) : array();
+				$avatars = $files->repository()->find_many( array_column( $rows, 'avatar_file_id' ) );
 				foreach ( $rows as $i => $row ) {
 					if ( isset( $out[ $i ] ) ) {
 						$out[ $i ]['portal_state']      = $contacts->portal_state( $row );
@@ -347,11 +395,11 @@ final class ContactsModule extends BaseModule {
 						// they sign in and what they can open.
 						$out[ $i ]['member'] = null;
 						if ( ! empty( $row['member_id'] ) && $actor->is_staff() ) {
-							$member              = $plugin->service( 'members' )->repository()->find( (int) $row['member_id'] );
+							$member              = $members[ (int) $row['member_id'] ] ?? null;
 							$out[ $i ]['member'] = $member ? array( 'uid' => (string) $member['uid'] ) : null;
 						}
 						$out[ $i ]['avatar_url'] = null;
-						$avatar                  = empty( $row['avatar_file_id'] ) ? null : $files->repository()->find( (int) $row['avatar_file_id'] );
+						$avatar                  = empty( $row['avatar_file_id'] ) ? null : ( $avatars[ (int) $row['avatar_file_id'] ] ?? null );
 						if ( $avatar && empty( $avatar['deleted_at'] ) && \Cliezoo\Infrastructure\Storage\Downloads::is_image( (string) $avatar['mime'] ) && $plugin->policy()->can( $actor, \Cliezoo\Platform\Permissions\Policy::VIEW, $files->entity(), $avatar ) ) {
 							$out[ $i ]['avatar_url'] = \Cliezoo\Infrastructure\Storage\Downloads::signed_url( (string) $avatar['uid'], DAY_IN_SECONDS, 'avatar' );
 						}

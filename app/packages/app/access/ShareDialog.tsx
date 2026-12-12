@@ -6,30 +6,36 @@
  * person's access comes from, because inherited access is the part that
  * surprises people.
  */
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { __, _n, sprintf } from '@wordpress/i18n';
 import { Check, Copy, Eye, Trash2, UserPlus } from 'lucide-react';
 import {
 	api,
 	formatDate,
+	getBoot,
 	useQuery,
 	useQueryClient,
 	type ApiError,
 } from '@cliezoo/data';
 import {
 	Alert,
+	Avatar,
 	Badge,
 	Button,
+	Checkbox,
 	Dialog,
 	ErrorState,
 	IconButton,
 	Link,
+	RowHint,
+	SearchField,
 	Select,
 	Skeleton,
 	TextField,
 	toast,
 } from '@cliezoo/ui';
 import { appHref } from '../router';
+import { Slot } from '../slot';
 import { copyText } from '../copy';
 
 interface Principal {
@@ -180,6 +186,59 @@ export default function ShareDialog( {
 				)
 			).data,
 	} );
+	// Client companies are shared with in the same place as people
+	// (D-0302, D-0304): one list to pick from, not two places to look.
+	const companies = useQuery( {
+		queryKey: [ 'clients', 'list', { picker: true } ],
+		enabled: isOpen && ! getBoot().user?.client,
+		staleTime: 60_000,
+		queryFn: async () =>
+			(
+				await api.get< Array< { uid: string; name: string } > >(
+					'/clients',
+					{ limit: 200, fields: 'uid,name' }
+				)
+			).data,
+	} );
+	// Past the first two hundred of either, who is wanted is found by name:
+	// the newest teammate on a big workspace was in no list to pick from.
+	const [ find, setFind ] = useState( '' );
+	const term = find.trim();
+	const peopleFound = useQuery( {
+		queryKey: [ 'members', 'list', { picker: true, q: term } ],
+		enabled: isOpen && '' !== term,
+		staleTime: 60_000,
+		queryFn: async () =>
+			(
+				await api.get< Array< { uid: string; name: string } > >(
+					'/members',
+					{ limit: 200, fields: 'uid,name', q: term }
+				)
+			).data,
+	} );
+	const companiesFound = useQuery( {
+		queryKey: [ 'clients', 'list', { picker: true, q: term } ],
+		enabled: isOpen && '' !== term && ! getBoot().user?.client,
+		staleTime: 60_000,
+		queryFn: async () =>
+			(
+				await api.get< Array< { uid: string; name: string } > >(
+					'/clients',
+					{ limit: 200, fields: 'uid,name', q: term }
+				)
+			).data,
+	} );
+	const long =
+		( people.data?.length ?? 0 ) >= 200 ||
+		( companies.data?.length ?? 0 ) >= 200;
+	const pickPeople = ( '' === term ? people.data : peopleFound.data ) ?? [];
+	const pickCompanies =
+		( '' === term ? companies.data : companiesFound.data ) ?? [];
+	const pickHintId = useId();
+	const pickHint =
+		'' === find && long
+			? __( 'The first 200 of each, by name.', 'cliezoo' )
+			: undefined;
 	const canSee = useQuery( {
 		queryKey: [ 'access', type, uid, 'check', viewAs ],
 		enabled: isOpen && !! viewAs,
@@ -303,6 +362,10 @@ export default function ShareDialog( {
 									key={ `${ member.principal.type }:${ member.principal.uid }` }
 									className="flex flex-wrap items-center gap-2 py-2"
 								>
+									<Avatar
+										name={ member.principal.label }
+										size="sm"
+									/>
 									<span className="min-w-0 flex-1">
 										<span className="block truncate text-sm text-fg">
 											{ member.principal.label }
@@ -323,6 +386,14 @@ export default function ShareDialog( {
 											{ __( 'Client', 'cliezoo' ) }
 										</Badge>
 									) }
+									{ 'folder' === member.source && (
+										<Badge tone="neutral">
+											{ __(
+												'From the folder',
+												'cliezoo'
+											) }
+										</Badge>
+									) }
 									{ 'project' === member.source && (
 										<Badge tone="neutral">
 											{ __(
@@ -331,9 +402,51 @@ export default function ShareDialog( {
 											) }
 										</Badge>
 									) }
-									<span className="text-xs text-muted">
-										{ roleLabel( member.role ) }
-									</span>
+									{ /* What they can do, changed where it is
+									     read (D-0304), for whoever may share. */ }
+									{ data.can_share &&
+									'direct' === member.source ? (
+										<Select
+											aria-label={ sprintf(
+												/* translators: %s: a person's name. */
+												__(
+													'What %s can do',
+													'cliezoo'
+												),
+												member.principal.label
+											) }
+											className="w-36"
+											items={ ROLES() }
+											selectedKey={ member.role }
+											onSelectionChange={ ( key ) =>
+												String( key ) !== member.role &&
+												run(
+													() =>
+														api.post(
+															`/access/${ type }/${ uid }/members`,
+															{
+																principal_type:
+																	member
+																		.principal
+																		.type,
+																principal:
+																	member
+																		.principal
+																		.uid,
+																role: String(
+																	key
+																),
+															}
+														),
+													__( 'Changed.', 'cliezoo' )
+												)
+											}
+										/>
+									) : (
+										<span className="text-xs text-muted">
+											{ roleLabel( member.role ) }
+										</span>
+									) }
 									{ !! member.contact && (
 										<PersonActions
 											contact={ member.contact }
@@ -399,23 +512,40 @@ export default function ShareDialog( {
 								{ __( 'Add someone', 'cliezoo' ) }
 							</h3>
 							<div className="flex flex-wrap items-end gap-2">
+								{ ( long || '' !== find ) && (
+									<SearchField
+										label={ __(
+											'Find a person or client',
+											'cliezoo'
+										) }
+										className="min-w-48 flex-1"
+										value={ find }
+										onChange={ setFind }
+									/>
+								) }
 								<Select
-									label={ __( 'Person', 'cliezoo' ) }
-									className="min-w-48 flex-1"
-									description={
-										( people.data?.length ?? 0 ) >= 200
-											? __(
-													'The first 200 people, by name.',
-													'cliezoo'
-												)
-											: undefined
-									}
-									items={ ( people.data ?? [] ).map(
-										( person ) => ( {
-											id: person.uid,
-											label: person.name,
-										} )
+									label={ __(
+										'Person or client',
+										'cliezoo'
 									) }
+									className="min-w-48 flex-1"
+									aria-describedby={
+										pickHint ? pickHintId : undefined
+									}
+									items={ [
+										...pickPeople.map( ( person ) => ( {
+											id: `user:${ person.uid }`,
+											label: person.name,
+										} ) ),
+										...pickCompanies.map( ( company ) => ( {
+											id: `client:${ company.uid }`,
+											label: sprintf(
+												/* translators: %s: a client company's name. */
+												__( '%s (client)', 'cliezoo' ),
+												company.name
+											),
+										} ) ),
+									] }
 									selectedKey={ who }
 									onSelectionChange={ ( key ) =>
 										setWho( String( key ) )
@@ -446,8 +576,14 @@ export default function ShareDialog( {
 												await api.post(
 													`/access/${ type }/${ uid }/members`,
 													{
-														principal_type: 'user',
-														principal: who,
+														principal_type:
+															who.split(
+																':'
+															)[ 0 ],
+														principal:
+															who.split(
+																':'
+															)[ 1 ],
 														role,
 													}
 												);
@@ -460,6 +596,20 @@ export default function ShareDialog( {
 									{ __( 'Add', 'cliezoo' ) }
 								</Button>
 							</div>
+							<RowHint id={ pickHintId }>{ pickHint }</RowHint>
+							{ /* Pro adds whole teams here (`role` is the one chosen above). */ }
+							<Slot
+								name="access.share-add"
+								props={ {
+									type,
+									uid,
+									role,
+									refresh: () =>
+										client.invalidateQueries( {
+											queryKey: [ 'access', type, uid ],
+										} ),
+								} }
+							/>
 						</section>
 					) }
 
@@ -511,6 +661,12 @@ export default function ShareDialog( {
 
 					{ data.can_share && (
 						<PublicLink type={ type } uid={ uid } />
+					) }
+					{ 'files' === type && (
+						<Slot
+							name="file.share-dialog"
+							props={ { file: uid } }
+						/>
 					) }
 				</div>
 			) }
@@ -629,6 +785,10 @@ function PublicLink( { type, uid }: { type: string; uid: string } ) {
 	const [ made, setMade ] = useState< string | null >( null );
 	const [ lasts, setLasts ] = useState( '30' );
 	const [ passcode, setPasscode ] = useState( '' );
+	// Only files and folders are handed over; for them the link says
+	// whether the person may keep a copy (D-0167).
+	const downloadable = 'files' === type || 'folders' === type;
+	const [ allowDownload, setAllowDownload ] = useState( true );
 
 	const links = useQuery( {
 		queryKey: [ 'links', type, uid ],
@@ -817,12 +977,20 @@ function PublicLink( { type, uid }: { type: string; uid: string } ) {
 						}
 					/>
 					<TextField
-						label={ __( 'Passcode', 'cliezoo' ) }
+						label={ __( 'Passcode (optional)', 'cliezoo' ) }
 						className="w-44"
-						description={ __( 'Optional.', 'cliezoo' ) }
 						value={ passcode }
 						onChange={ setPasscode }
 					/>
+					{ downloadable && (
+						<Checkbox
+							className="mb-2"
+							isSelected={ allowDownload }
+							onChange={ setAllowDownload }
+						>
+							{ __( 'Allow downloading', 'cliezoo' ) }
+						</Checkbox>
+					) }
 					<Button
 						size="sm"
 						className="mb-0.5"
@@ -838,6 +1006,12 @@ function PublicLink( { type, uid }: { type: string; uid: string } ) {
 												uid,
 												expires_at: until(),
 												passcode: passcode || undefined,
+												...( downloadable
+													? {
+															allow_download:
+																allowDownload,
+														}
+													: {} ),
 											}
 										)
 									).data;

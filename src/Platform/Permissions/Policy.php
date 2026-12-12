@@ -196,7 +196,27 @@ final class Policy {
 			// Authors edit their own; admins and editors of the parent edit any.
 			return (int) ( $row['created_by'] ?? 0 ) === $actor->member_id || $actor->is_admin() || $this->can( $actor, self::UPDATE, $parent[0], $parent[1] );
 		}
+		// The shape of the pipeline is looked after, as the catalogue is: a
+		// stage renamed or deleted moves every deal in it.
+		if ( in_array( $entity->name, array( 'pipelines', 'pipeline_stages' ), true ) && ! $view && ! $actor->is_client() ) {
+			return ( $actor->is_admin() || $actor->allows( 'pipelines_manage' ) ) ? null : false;
+		}
+		// Where clients pay is set up, not just written: a bank account
+		// swapped, or a live processor turned to test, sends real money
+		// somewhere else or books it as none.
+		if ( in_array( $entity->name, array( 'gateway_accounts', 'manual_payment_methods' ), true ) && ! $view && ! $actor->is_client() ) {
+			return ( $actor->is_admin() || $actor->allows( 'settings_payments' ) ) ? null : false;
+		}
 		switch ( $area ) {
+			case 'catalogue':
+				// Everybody who sells reads the catalogue; changing it is
+				// looking after it. The toggle gated making a product only,
+				// so anybody who could write could set a tax rate to nothing
+				// or delete a price.
+				if ( $view || $actor->is_client() ) {
+					return null;
+				}
+				return ( $actor->is_admin() || $actor->allows( 'catalogue_manage' ) ) ? null : false;
 			case 'members':
 				if ( $view ) {
 					return null === $row || $this->row_in_scope( $actor, $entity, $row );
@@ -207,7 +227,9 @@ final class Policy {
 				return $actor->is_admin() || $actor->allows( 'settings_members' );
 			case 'settings':
 				if ( $view ) {
-					return true;
+					// The workspace's set-up is the team's to read. A client
+					// reads only the option lists the portal's own forms use.
+					return ! $actor->is_client() || 'taxonomy_terms' === $entity->name;
 				}
 				return $actor->is_admin() || $actor->allows( 'settings_general' ) || $actor->allows( 'settings_custom_fields' );
 			case 'self':
@@ -410,7 +432,7 @@ final class Policy {
 			return false;
 		}
 		$sql = "SELECT 1 FROM {$entity->table()} t WHERE t.id = %d AND ({$scope[0]})";
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from the entity registry; every value is a placeholder passed to prepare().
+		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
 		return (bool) $wpdb->get_var( $wpdb->prepare( $sql, array_merge( array( (int) $row['id'] ), $scope[1] ) ) );
 	}
 
@@ -431,6 +453,9 @@ final class Policy {
 		$area = '' !== $entity->permission ? $entity->permission : $entity->name;
 		if ( 'self' === $area ) {
 			return array( 't.member_id = %d', array( $actor->member_id ) );
+		}
+		if ( 'settings' === $area && $actor->is_client() && 'taxonomy_terms' !== $entity->name ) {
+			return array( '1=0', array() );
 		}
 		if ( 'settings' === $area || ( 'templates' === $area && $actor->is_staff() ) ) {
 			return null;
@@ -502,13 +527,13 @@ final class Policy {
 			list( $mode_sql, $mode_args )     = $this->internal_mode_sql( $entity );
 			return array( "({$mode_sql}) OR ({$member_sql})", array_merge( $mode_args, $member_args ) );
 		}
-		// Own (and team): records they own or created, plus shared memberships.
+		// Own (and Pro team): records they own or created, plus shared memberships.
 		$parts  = array();
 		$args   = array();
 		$people = array( $actor->member_id );
 		if ( 'team' === $scope ) {
 			/**
-			 * Member ids in the actor's teams (teams, from add-ons).
+			 * Member ids in the actor's teams (Pro teams).
 			 *
 			 * @param int[] $ids   Member ids.
 			 * @param Actor $actor Actor.
@@ -577,11 +602,17 @@ final class Policy {
 			$mode   = "t.access IN ('clients','public')";
 			if ( '' !== $entity->project_field && $this->entities->has( 'projects' ) ) {
 				$projects = $this->entities->get( 'projects' )->table();
-				$mode    .= " OR (t.access = 'inherit' AND EXISTS (SELECT 1 FROM {$projects} p WHERE p.id = t.{$entity->project_field} AND p.access IN ('clients','public')))";
+				$mode    .= " OR (t.access = 'inherit' AND EXISTS (SELECT 1 FROM {$projects} p WHERE p.id = t.{$entity->project_field} AND p.access IN ('clients','public') AND p.portal_access <> 'hidden'))";
 			}
 			$parts[] = "({$mode} OR EXISTS (SELECT 1 FROM {$access} a WHERE a.object_type = %s AND a.object_id = t.id AND a.principal_type = 'client' AND a.principal_id = %d))";
 			$args[]  = $entity->name;
 			$args[]  = $actor->active_client_id;
+		}
+		// A project hidden from the portal is not in it, and neither is what
+		// follows the project. "Hidden" was stored and never read, so the
+		// project stayed listed and open to its client (D-0254).
+		if ( 'projects' === $entity->name ) {
+			$parts[] = "t.portal_access <> 'hidden'";
 		}
 		return array( implode( ' AND ', $parts ), $args );
 	}
@@ -682,7 +713,7 @@ final class Policy {
 	 */
 	private function role_on( Actor $actor, string $type, int $id ): ?string {
 		global $wpdb;
-		$access = esc_sql( $wpdb->prefix . 'cliezoo_access' );
+		$access = $wpdb->prefix . 'cliezoo_access';
 		$who    = "( principal_type = 'user' AND principal_id = %d )";
 		$args   = array( $type, $id, $actor->member_id );
 		if ( $actor->team_ids ) {

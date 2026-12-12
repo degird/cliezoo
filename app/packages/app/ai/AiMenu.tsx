@@ -192,6 +192,31 @@ function NotReady( {
 	);
 }
 
+/**
+ * Says what happened to the text, out loud, with an Undo when there is
+ * one; that Undo stays until it is used or put away, since the field
+ * cannot take the old text back by itself (WCAG 2.2.1).
+ *
+ * @param how  Whether the draft replaced the text or went in beside it.
+ * @param undo Puts the text back, when it can be.
+ */
+export function saidApplied( how: string, undo: unknown ): void {
+	toast.success(
+		'replace' === how
+			? __( 'Replaced with the AI draft.', 'cliezoo' )
+			: __( 'AI draft put in.', 'cliezoo' ),
+		'function' === typeof undo
+			? {
+					timeout: 0,
+					action: {
+						label: __( 'Undo', 'cliezoo' ),
+						onAction: undo as () => void,
+					},
+				}
+			: undefined
+	);
+}
+
 export function AiMenu( {
 	place,
 	source,
@@ -488,24 +513,7 @@ export function AiMenu( {
 								return;
 							}
 							setJob( null );
-							// Whether or not there is an Undo to offer, what
-							// happened to the text is said out loud.
-							toast.success(
-								'replace' === how
-									? __(
-											'Replaced with the AI draft.',
-											'cliezoo'
-										)
-									: __( 'AI draft put in.', 'cliezoo' ),
-								'function' === typeof undo
-									? {
-											action: {
-												label: __( 'Undo', 'cliezoo' ),
-												onAction: undo,
-											},
-										}
-									: undefined
-							);
+							saidApplied( how, undo );
 						} }
 					/>
 				</Suspense>

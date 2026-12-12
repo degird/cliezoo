@@ -1,0 +1,33 @@
+{
+	"$schema": "https://schemas.wp.org/trunk/block.json",
+	"apiVersion": 3,
+	"name": "cliezoo/booking",
+	"title": "Cliezoo booking page",
+	"category": "widgets",
+	"icon": "calendar-alt",
+	"description": "A Cliezoo booking page on this page. Free times are worked out when somebody looks, and again when they book.",
+	"keywords": [ "booking", "calendar", "meeting", "appointment", "cliezoo" ],
+	"textdomain": "cliezoo",
+	"attributes": {
+		"id": {
+			"type": "string",
+			"default": ""
+		},
+		"title": {
+			"type": "string",
+			"default": ""
+		},
+		"height": {
+			"type": "number",
+			"default": 620
+		}
+	},
+	"supports": {
+		"html": false,
+		"customClassName": true,
+		"spacing": {
+			"margin": true
+		}
+	},
+	"editorScript": "cliezoo-blocks"
+}

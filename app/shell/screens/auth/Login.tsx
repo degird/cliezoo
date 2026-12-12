@@ -1,5 +1,6 @@
 /**
- * Sign in: password (+ 2FA step), or a passkey.
+ * Sign in: password (+ 2FA step), passkey, or a way an add-on offers (Pro's
+ * single sign-on, in the "auth.login" slot).
  *
  * There is no passwordless sign-in by email link. Somebody who just
  * accepted an invitation arrives here with `?login=` (their address) and
@@ -11,6 +12,7 @@ import { KeyRound } from 'lucide-react';
 import { api, getBoot, type ApiError } from '@cliezoo/data';
 import { Alert, Button, Checkbox, Form, Link, TextField } from '@cliezoo/ui';
 import { AuthLayout } from './AuthLayout';
+import { Slot } from '../../../packages/app/slot';
 import {
 	TwoFactorStep,
 	dropChallenge,
@@ -46,6 +48,30 @@ async function passkeyLogin( login: string ): Promise< LoginResult > {
 }
 
 /**
+ * A second-step challenge handed over by a sign-in that left the page (a
+ * single sign-on provider's), in the address's fragment: never sent to a
+ * server, and taken out of the address at once.
+ */
+function handedChallenge(): string {
+	if ( typeof window === 'undefined' ) {
+		return '';
+	}
+	const found = /(?:^#|&)challenge=([A-Za-z0-9_-]{16,128})/.exec(
+		window.location.hash
+	);
+	if ( ! found ) {
+		return '';
+	}
+	window.history.replaceState(
+		null,
+		'',
+		window.location.pathname + window.location.search
+	);
+	holdChallenge( found[ 1 ] );
+	return found[ 1 ];
+}
+
+/**
  * The page's query string, with plain permalinks too (where it sits after
  * the hash route).
  */
@@ -59,15 +85,18 @@ function query(): URLSearchParams {
 }
 
 export default function Login() {
+	const [ handed ] = useState( handedChallenge );
 	const params = query();
 	const invited = params.get( 'invited' ) === '1';
-	const [ step, setStep ] = useState< 'password' | '2fa' >( 'password' );
+	const [ step, setStep ] = useState< 'password' | '2fa' >(
+		handed ? '2fa' : 'password'
+	);
 	const [ login, setLogin ] = useState(
 		( params.get( 'login' ) ?? '' ).slice( 0, 200 )
 	);
 	const [ password, setPassword ] = useState( '' );
 	const [ remember, setRemember ] = useState( true );
-	const [ challenge, setChallenge ] = useState( '' );
+	const [ challenge, setChallenge ] = useState( handed );
 	const [ error, setError ] = useState( '' );
 	const [ busy, setBusy ] = useState( false );
 
@@ -181,14 +210,15 @@ export default function Login() {
 					{ __( 'Sign in', 'cliezoo' ) }
 				</Button>
 			</Form>
-			{ typeof window !== 'undefined' &&
-				'PublicKeyCredential' in window && (
-					<>
-						<div className="my-5 flex items-center gap-3 text-xs text-subtle">
-							<span className="h-px flex-1 bg-line" />
-							{ __( 'or', 'cliezoo' ) }
-							<span className="h-px flex-1 bg-line" />
-						</div>
+			<div className="my-5 flex items-center gap-3 text-xs text-subtle">
+				<span className="h-px flex-1 bg-line" />
+				{ __( 'or', 'cliezoo' ) }
+				<span className="h-px flex-1 bg-line" />
+			</div>
+			<div className="space-y-2">
+				<Slot name="auth.login" badge={ false } />
+				{ typeof window !== 'undefined' &&
+					'PublicKeyCredential' in window && (
 						<Button
 							className="w-full"
 							icon={ <KeyRound size={ 16 } aria-hidden="true" /> }
@@ -201,8 +231,8 @@ export default function Login() {
 						>
 							{ __( 'Sign in with a passkey', 'cliezoo' ) }
 						</Button>
-					</>
-				) }
+					) }
+			</div>
 		</AuthLayout>
 	);
 }

@@ -100,7 +100,9 @@ final class ClientActions {
 						'update' => array( 'type' => 'boolean' ),
 					)
 				)
-				->allow( $edits )
+				// A bulk import is an import, so it takes the import right as
+				// well as the right to edit clients (F-0367).
+				->allow( static fn( Actor $actor ): bool => $edits( $actor ) && ( $actor->is_admin() || $actor->allows( 'data_import' ) ) )
 				->run( static fn( Actor $actor, array $in ): array => $tools()->import( $actor, (array) $in['rows'], ! empty( $in['update'] ) ) )
 				->rest( 'POST', '/clients/import' )
 		);
@@ -134,39 +136,6 @@ final class ClientActions {
 						'ability'     => false,
 					)
 				)
-		);
-
-		$registry->add(
-			Op::make( 'clients.health', __( 'Client health score', 'cliezoo' ) )
-				->describe( __( 'The score and each part it is made of.', 'cliezoo' ) )
-				->input( array( 'uid' => Op::uid() ) )
-				->allow( static fn( Actor $actor ): bool => $actor->is_staff() )
-				->run(
-					static function ( Actor $actor, array $in ) use ( $plugin ): array {
-						$row    = $plugin->service( 'clients' )->load( $actor, (string) $in['uid'] );
-						$health = $plugin->get( HealthScore::class );
-						return $health->for_client( (int) $row['id'] ) + array( 'weights' => HealthScore::WEIGHTS );
-					}
-				)
-				->rest( 'GET', self::ONE . '/health' )
-				->readonly()
-				->with( array( 'mcp' => 'read' ) )
-		);
-
-		$registry->add(
-			Op::make( 'clients.health_refresh', __( 'Work out the health score again', 'cliezoo' ) )
-				->describe( __( 'Recalculates the score and writes it down, so lists can sort by it.', 'cliezoo' ) )
-				->input( array( 'uid' => Op::uid() ) )
-				->allow( static fn( Actor $actor ): bool => $actor->is_staff() )
-				->run(
-					static function ( Actor $actor, array $in ) use ( $plugin ): array {
-						// Writing the score down is an edit of the client.
-						$row = $plugin->service( 'clients' )->load( $actor, (string) $in['uid'], Policy::UPDATE );
-						return $plugin->get( HealthScore::class )->refresh( (int) $row['id'] ) + array( 'weights' => HealthScore::WEIGHTS );
-					}
-				)
-				->rest( 'POST', self::ONE . '/health/refresh' )
-				->with( array( 'idempotent' => true ) )
 		);
 
 		$registry->add(
@@ -263,8 +232,7 @@ final class ClientActions {
 						'name'    => Op::str( 200 ),
 						'email'   => Op::str( 190 ),
 						'website' => Op::str( 190 ),
-						// phpcs:ignore WordPressVIPMinimum.Performance.WPQueryParams.PostNotIn_exclude -- An input field of this REST route (the client being edited), not a WP_Query argument.
-						'exclude' => Op::uid( false ),
+						'exclude' => Op::uid( false ), // phpcs:ignore WordPressVIPMinimum.Performance.WPQueryParams.PostNotIn_exclude -- An input field of this operation (a client's uid), not a WP_Query argument.
 					)
 				)
 				->allow( static fn( Actor $actor ): bool => $actor->is_staff() )
@@ -289,10 +257,8 @@ final class ClientActions {
 	 * @return array<string, mixed>
 	 */
 	private static function summary( Plugin $plugin, Actor $actor, array $row ): array {
-		$health = $plugin->get( HealthScore::class )->for_client( (int) $row['id'] );
-		$out    = array(
+		$out = array(
 			'client' => $plugin->service( 'clients' )->present( $actor, $row ),
-			'health' => $health,
 			'counts' => array(
 				'addresses'        => count( $plugin->service( 'client_locations' )->repository()->where( array( 'client_id' => (int) $row['id'] ) ) ),
 				'billing_profiles' => count( $plugin->service( 'billing_profiles' )->repository()->where( array( 'client_id' => (int) $row['id'] ) ) ),
@@ -308,13 +274,25 @@ final class ClientActions {
 			(string) $row['name'],
 			(string) ( $row['stage'] ?? $row['status'] )
 		);
-		if ( null !== $health['score'] ) {
+		// When they were last active, and what falls due next (G-0514).
+		if ( ! empty( $row['last_activity_at'] ) ) {
 			$out['lines'][] = sprintf(
-				/* translators: %d: health score out of a hundred. */
-				__( 'Health is %d out of 100.', 'cliezoo' ),
-				(int) $health['score']
+				/* translators: %s: a date. */
+				__( 'Last active on %s.', 'cliezoo' ),
+				wp_date( get_option( 'date_format' ), (int) strtotime( (string) $row['last_activity_at'] . ' UTC' ) )
 			);
 		}
+		$out['deadlines'] = self::deadlines( $plugin, $actor, $row );
+		if ( $out['deadlines'] ) {
+			$next           = $out['deadlines'][0];
+			$out['lines'][] = sprintf(
+				/* translators: 1: what is due, 2: a date. */
+				__( 'Next due: %1$s on %2$s.', 'cliezoo' ),
+				$next['label'],
+				$next['due']
+			);
+		}
+
 		/**
 		 * Adds to a client summary (open projects, unpaid invoices, the last
 		 * message). Each module adds its own line and counts.
@@ -324,6 +302,45 @@ final class ClientActions {
 		 * @param Actor $actor Who asked.
 		 */
 		return (array) apply_filters( 'cliezoo_client_summary', $out, $row, $actor );
+	}
+
+	/**
+	 * What falls due next for a client, soonest first: unpaid invoices and
+	 * unfinished tasks on its projects, as far as the asker may see them.
+	 *
+	 * @param Plugin               $plugin Plugin.
+	 * @param Actor                $actor  Who asked.
+	 * @param array<string, mixed> $row    The client.
+	 * @return array<int, array{type: string, uid: string, label: string, due: string}>
+	 */
+	private static function deadlines( Plugin $plugin, Actor $actor, array $row ): array {
+		global $wpdb;
+		$today = current_time( 'Y-m-d' );
+		$found = array();
+		$ask   = static function ( string $type, string $sql, array $args ) use ( $plugin, $actor, &$found, $wpdb ): void {
+			$entity = $plugin->entities()->get( $type );
+			foreach ( (array) $wpdb->get_results( $wpdb->prepare( $sql, $args ), ARRAY_A ) as $one ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Built from code with placeholders.
+				if ( $plugin->policy()->can( $actor, Policy::VIEW, $entity, $one ) ) {
+					$found[] = array(
+						'type'  => $type,
+						'uid'   => (string) $one['uid'],
+						'label' => (string) ( $one[ $entity->title_field ] ?? $one['number'] ?? '' ),
+						'due'   => substr( (string) $one['due_date'], 0, 10 ),
+					);
+				}
+			}
+		};
+		if ( $plugin->entities()->has( 'invoices' ) ) {
+			$table = $plugin->entities()->get( 'invoices' )->table();
+			$ask( 'invoices', "SELECT * FROM {$table} WHERE client_id = %d AND deleted_at IS NULL AND status IN ('open','sent','viewed','partly_paid','overdue') AND due_date >= %s ORDER BY due_date LIMIT 5", array( (int) $row['id'], $today ) );
+		}
+		if ( $plugin->entities()->has( 'tasks' ) && $plugin->entities()->has( 'projects' ) ) {
+			$tasks    = $plugin->entities()->get( 'tasks' )->table();
+			$projects = $plugin->entities()->get( 'projects' )->table();
+			$ask( 'tasks', "SELECT t.* FROM {$tasks} t JOIN {$projects} p ON p.id = t.project_id WHERE p.client_id = %d AND t.deleted_at IS NULL AND t.completed_at IS NULL AND t.due_date >= %s ORDER BY t.due_date LIMIT 5", array( (int) $row['id'], $today ) );
+		}
+		usort( $found, static fn( array $a, array $b ): int => strcmp( $a['due'], $b['due'] ) );
+		return array_slice( $found, 0, 5 );
 	}
 
 	/**
@@ -353,9 +370,19 @@ final class ClientActions {
 		$args  = array();
 		if ( '' !== $name ) {
 			// The first word is usually the company; the rest is "Ltd", "GmbH".
-			$stem    = preg_split( '/\s+/u', $name )[0] ?? $name;
-			$where[] = 't.name LIKE %s';
-			$args[]  = '%' . $wpdb->esc_like( $stem ) . '%';
+			// Not a little word: "The Bluedot Agency" matched every client
+			// with "the" anywhere in it. Matched as the start of a word, not
+			// anywhere inside one (G-0325).
+			$words   = array_values(
+				array_filter(
+					(array) preg_split( '/\s+/u', $name ),
+					static fn( $word ): bool => mb_strlen( (string) $word ) >= 3 && ! in_array( mb_strtolower( (string) $word ), array( 'the', 'and', 'les', 'der', 'die', 'das' ), true )
+				)
+			);
+			$stem    = (string) ( $words[0] ?? $name );
+			$where[] = '( t.name LIKE %s OR t.name LIKE %s )';
+			$args[]  = $wpdb->esc_like( $stem ) . '%';
+			$args[]  = '% ' . $wpdb->esc_like( $stem ) . '%';
 		}
 		if ( '' !== $email ) {
 			$where[] = 't.email = %s';
@@ -367,7 +394,10 @@ final class ClientActions {
 			$args[]  = '%' . $wpdb->esc_like( (string) preg_replace( '/^www\./i', '', $host ) ) . '%';
 		}
 
-		$sql = "SELECT t.id FROM {$table} t WHERE t.deleted_at IS NULL AND ( " . implode( ' OR ', $where ) . ' ) LIMIT 20';
+		// Enough candidates for the permission check to leave some: twenty
+		// read first could all be clients this person may not see, and the
+		// real match behind them was never offered (G-0325).
+		$sql = "SELECT t.id FROM {$table} t WHERE t.deleted_at IS NULL AND ( " . implode( ' OR ', $where ) . ' ) ORDER BY t.id DESC LIMIT 200';
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The clauses are built from fixed strings above; every value is a placeholder.
 		$ids  = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( $sql, $args ) ) );
 		$out  = array();
@@ -387,6 +417,9 @@ final class ClientActions {
 				'email'  => (string) ( $row['email'] ?? '' ),
 				'number' => (string) ( $row['number'] ?? '' ),
 			);
+			if ( count( $out ) >= 20 ) {
+				break;
+			}
 		}
 		return array( 'matches' => $out );
 	}

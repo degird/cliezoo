@@ -18,7 +18,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 /**
  * What an administrator needs from a terminal: see where this install
  * stands, run the checks, run due jobs on a schedule the host controls,
- * rebuild the search index and run any waiting migration (Blueprint §16.3).
+ * rebuild the search index, run any waiting migration, and bring a
+ * spreadsheet of clients or contacts in (Blueprint §16.3).
  *
  * Every command runs as the system actor: no permission is skipped, the
  * work is simply not being done on anybody's behalf.
@@ -40,6 +41,7 @@ final class Cli {
 		\WP_CLI::add_command( 'cliezoo run-jobs', array( self::class, 'run_jobs' ) );
 		\WP_CLI::add_command( 'cliezoo reindex', array( self::class, 'reindex' ) );
 		\WP_CLI::add_command( 'cliezoo export', array( self::class, 'export' ) );
+		\WP_CLI::add_command( 'cliezoo import', array( self::class, 'import' ) );
 		\WP_CLI::add_command( 'cliezoo rekey', array( self::class, 'rekey' ) );
 		\WP_CLI::add_command( 'cliezoo seed', array( self::class, 'seed' ) );
 	}
@@ -137,6 +139,9 @@ final class Cli {
 	 * [--clients=<number>]
 	 * : How many example clients (1–20). Default 3.
 	 *
+	 * [--on-live]
+	 * : Add them on a site that is not a development copy.
+	 *
 	 * [--remove]
 	 * : Remove the example records this command added, and nothing else.
 	 *
@@ -153,11 +158,29 @@ final class Cli {
 	public static function seed( array $args = array(), array $assoc_args = array() ): void {
 		unset( $args );
 		$remove = isset( $assoc_args['remove'] );
+		// Example clients in a live workspace are mail to strangers waiting
+		// to happen: added on a development copy only, unless asked for by
+		// name (G-0381). Taking them away is allowed anywhere.
+		if ( ! $remove && ! self::may_seed( isset( $assoc_args['on-live'] ) ) ) {
+			\WP_CLI::error( 'Example records are for a development copy. This site says it is "' . wp_get_environment_type() . '"; add --on-live to add them anyway.' );
+			return;
+		}
 		$result = self::run_seed( $remove, (int) ( $assoc_args['clients'] ?? 3 ) );
 		foreach ( $result as $type => $count ) {
 			\WP_CLI::line( sprintf( '%s: %d', $type, $count ) );
 		}
 		\WP_CLI::success( $remove ? 'Example records removed.' : 'Example records added.' );
+	}
+
+	/**
+	 * Whether example records may be added here.
+	 *
+	 * @param bool   $asked The command was told to anyway.
+	 * @param string $type  The environment, or '' for this site's.
+	 * @return bool
+	 */
+	public static function may_seed( bool $asked, string $type = '' ): bool {
+		return $asked || in_array( '' !== $type ? $type : wp_get_environment_type(), array( 'local', 'development' ), true );
 	}
 
 	/**
@@ -261,8 +284,17 @@ final class Cli {
 	 * @return void
 	 */
 	public static function run_jobs(): void {
+		// What is due in the queue: the minute, hourly and daily ticks when
+		// their time has come (with the catch-up for missed periods), and the
+		// queued work — emails among it. Firing the two hooks by hand ran the
+		// hourly listeners on every call and never the daily work or the
+		// queue (G-0381).
+		if ( class_exists( '\ActionScheduler_QueueRunner' ) ) {
+			$ran = (int) \ActionScheduler_QueueRunner::instance()->run( 'WP CLI' );
+			\WP_CLI::success( sprintf( 'Due work has been run (%d).', $ran ) );
+			return;
+		}
 		do_action( 'cliezoo_tick' );
-		do_action( 'cliezoo_every_hour' );
 		\WP_CLI::success( 'Due work has been run.' );
 	}
 
@@ -302,6 +334,126 @@ final class Cli {
 			\WP_CLI::line( sprintf( '%s: %d', $name, $count ) );
 		}
 		\WP_CLI::success( sprintf( 'Reindexed %d record(s).', $indexed ) );
+	}
+
+	/**
+	 * Brings clients or contacts in from a CSV file (G-0381).
+	 *
+	 * The first row names the columns (name, email, phone, …). It is the
+	 * same import as the app's: every row is tried, nobody is invited and
+	 * nothing is sent, and the rows that did not go in are listed with why.
+	 *
+	 * ## OPTIONS
+	 *
+	 * <type>
+	 * : What the rows are: clients or contacts.
+	 *
+	 * --file=<path>
+	 * : The CSV file.
+	 *
+	 * [--update]
+	 * : Correct the ones already there (same name for a client, same email
+	 * for a contact) instead of skipping them.
+	 *
+	 * [--client=<uid>]
+	 * : For contacts: the client they all belong to.
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     wp cliezoo import clients --file=clients.csv
+	 *     wp cliezoo import contacts --file=people.csv --client=01J…
+	 *
+	 * @param array<int, string>    $args       Positional arguments.
+	 * @param array<string, string> $assoc_args Options.
+	 * @return void
+	 */
+	public static function import( array $args = array(), array $assoc_args = array() ): void {
+		$path = (string) ( $assoc_args['file'] ?? '' );
+		if ( '' === $path || ! is_readable( $path ) ) {
+			\WP_CLI::error( 'Give a CSV file that can be read, with --file=<path>.' );
+			return;
+		}
+		try {
+			$result = self::run_import(
+				(string) ( $args[0] ?? '' ),
+				(string) file_get_contents( $path ), // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local file named on the command line.
+				isset( $assoc_args['update'] ),
+				(string) ( $assoc_args['client'] ?? '' )
+			);
+		} catch ( \Throwable $error ) {
+			\WP_CLI::error( $error->getMessage() );
+			return;
+		}
+		foreach ( (array) $result['skipped'] as $one ) {
+			\WP_CLI::warning( sprintf( 'Row %d: %s', (int) $one['row'], (string) $one['reason'] ) );
+		}
+		\WP_CLI::success( sprintf( '%d created, %d corrected, %d skipped.', (int) $result['created'], (int) $result['updated'], count( (array) $result['skipped'] ) ) );
+	}
+
+	/**
+	 * The import itself, for the command and its tests.
+	 *
+	 * @param string $type   clients | contacts.
+	 * @param string $csv    The file's text; its first row names the columns.
+	 * @param bool   $update Correct the ones already there.
+	 * @param string $client For contacts: their client's uid.
+	 * @return array{created: int, updated: int, skipped: array<int, array{row: int, reason: string}>}
+	 * @throws \InvalidArgumentException When the type is not one it imports.
+	 */
+	public static function run_import( string $type, string $csv, bool $update = false, string $client = '' ): array {
+		if ( ! in_array( $type, array( 'clients', 'contacts' ), true ) ) {
+			throw new \InvalidArgumentException( 'Import clients or contacts.' );
+		}
+		$rows   = self::csv_rows( $csv );
+		$actor  = \Cliezoo\Platform\Permissions\Actor::system( 'cli' );
+		$plugin = cliezoo();
+		if ( 'clients' === $type ) {
+			return $plugin->get( \Cliezoo\Platform\Clients\ClientTools::class )->import( $actor, $rows, $update );
+		}
+		return \Cliezoo\Platform\Contacts\ContactActions::import(
+			$plugin,
+			$actor,
+			array(
+				'rows'   => $rows,
+				'update' => $update,
+				'client' => $client,
+			)
+		);
+	}
+
+	/**
+	 * A CSV's rows as column => value, the first row naming the columns.
+	 * Quoted cells with commas and line breaks are read as one cell.
+	 *
+	 * @param string $csv The text.
+	 * @return array<int, array<string, string>>
+	 */
+	public static function csv_rows( string $csv ): array {
+		// A spreadsheet saved with a byte-order mark keeps it on the first
+		// column's name otherwise.
+		$csv    = (string) preg_replace( '/^\xEF\xBB\xBF/', '', $csv );
+		$handle = fopen( 'php://memory', 'r+' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- An in-memory buffer for fgetcsv.
+		fwrite( $handle, $csv ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- As above.
+		rewind( $handle );
+		$head = fgetcsv( $handle, 0, ',', '"', '' );
+		$out  = array();
+		if ( is_array( $head ) ) {
+			$keys = array_map( static fn( $one ): string => strtolower( trim( (string) $one ) ), $head );
+			while ( false !== ( $line = fgetcsv( $handle, 0, ',', '"', '' ) ) ) { // phpcs:ignore Generic.CodeAnalysis.AssignmentInCondition.FoundInWhileCondition -- The usual way to read a CSV.
+				if ( array( null ) === $line ) {
+					continue;
+				}
+				$row = array();
+				foreach ( $keys as $at => $key ) {
+					if ( '' !== $key ) {
+						$row[ $key ] = (string) ( $line[ $at ] ?? '' );
+					}
+				}
+				$out[] = $row;
+			}
+		}
+		fclose( $handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Pairs with the fopen above.
+		return $out;
 	}
 
 	/**
@@ -346,7 +498,9 @@ final class Cli {
 		$handle  = '' !== $path ? fopen( $path, 'w' ) : fopen( 'php://stdout', 'w' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Streaming to disk or the terminal; WP_Filesystem holds the whole file in memory.
 		$columns = array_merge( array( 'uid' ), array_keys( $entity->fields ), array( 'created_at', 'updated_at' ) );
 		$columns = array_values( array_unique( array_filter( $columns, array( $entity, 'has_column' ) ) ) );
-		fputcsv( $handle, $columns, ',', '"', '\\' );
+		// The same writer as the app's export, formula guard and all: a
+		// name typed as =HYPERLINK(...) stays text here too (G-0318, G-0381).
+		fwrite( $handle, Csv::line( $columns ) . "\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Streaming, as above.
 
 		$after = 0;
 		$rows  = 0;
@@ -359,9 +513,9 @@ final class Cli {
 				$line = array();
 				foreach ( $columns as $column ) {
 					$value  = $row[ $column ] ?? '';
-					$line[] = is_scalar( $value ) ? (string) $value : (string) wp_json_encode( $value );
+					$line[] = $value;
 				}
-				fputcsv( $handle, $line, ',', '"', '\\' );
+				fwrite( $handle, Csv::line( $line ) . "\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Streaming, as above.
 				$after = (int) $row['id'];
 				++$rows;
 			}

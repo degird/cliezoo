@@ -1,0 +1,25 @@
+{
+	"$schema": "https://schemas.wp.org/trunk/block.json",
+	"apiVersion": 3,
+	"name": "cliezoo/login",
+	"title": "Cliezoo sign-in link",
+	"category": "widgets",
+	"icon": "unlock",
+	"description": "A link to Cliezoo's own sign-in, which keeps the second factor, the passkeys and the lockouts where they are. Somebody already signed in is shown the way to their work instead.",
+	"keywords": [ "login", "sign in", "account", "cliezoo" ],
+	"textdomain": "cliezoo",
+	"attributes": {
+		"label": {
+			"type": "string",
+			"default": ""
+		}
+	},
+	"supports": {
+		"html": false,
+		"customClassName": true,
+		"spacing": {
+			"margin": true
+		}
+	},
+	"editorScript": "cliezoo-blocks"
+}

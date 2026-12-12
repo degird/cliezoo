@@ -42,6 +42,33 @@ const details = ( meta: AuditRow[ 'meta' ] ): string =>
 				.join( ' · ' )
 		: '';
 
+/**
+ * Every entry the filters match, page after page: the export is of what
+ * was asked for, not of the fifty the screen happened to have loaded.
+ * Capped, so a log of years does not hang the browser.
+ *
+ * @param query The filters.
+ */
+export async function everyEntry(
+	query: Record< string, string | undefined >
+): Promise< AuditRow[] > {
+	const out: AuditRow[] = [];
+	let cursor: string | undefined;
+	for ( let page = 0; page < 100; page++ ) {
+		const said = await api.get< AuditRow[] >( '/audit-log', {
+			...query,
+			limit: 200,
+			cursor,
+		} );
+		out.push( ...( said.data ?? [] ) );
+		if ( ! said.meta?.has_more || ! said.meta?.next_cursor ) {
+			break;
+		}
+		cursor = String( said.meta.next_cursor );
+	}
+	return out;
+}
+
 export default function AuditLog() {
 	const [ event, setEvent ] = useState( '' );
 	const [ member, setMember ] = useState( '' );
@@ -69,7 +96,13 @@ export default function AuditLog() {
 	);
 	const rows = list.data?.pages.flatMap( ( page ) => page.data ) ?? [];
 
-	const exportCsv = () =>
+	const exportCsv = async () => {
+		const all = await everyEntry( {
+			event: event || undefined,
+			member: member || undefined,
+			from: from || undefined,
+			to: to || undefined,
+		} );
 		downloadCsv(
 			'audit-log',
 			[
@@ -81,7 +114,7 @@ export default function AuditLog() {
 				__( 'Device', 'cliezoo' ),
 				__( 'Details', 'cliezoo' ),
 			],
-			rows.map( ( row ) => [
+			all.map( ( row ) => [
 				row.created_at,
 				row.member?.label ?? '',
 				row.event,
@@ -91,6 +124,7 @@ export default function AuditLog() {
 				details( row.meta ),
 			] )
 		);
+	};
 
 	return (
 		<div className="space-y-4">
@@ -150,7 +184,14 @@ export default function AuditLog() {
 				<EmptyState title={ __( 'No events match', 'cliezoo' ) } />
 			) }
 			{ rows.length > 0 && (
-				<div className="overflow-x-auto rounded-lg border border-line">
+				// Narrow, it scrolls sideways; a keyboard has to be able to
+				// reach it to scroll it (WCAG 2.1.1).
+				<div
+					role="region"
+					aria-label={ __( 'Audit log', 'cliezoo' ) }
+					tabIndex={ 0 }
+					className="overflow-x-auto rounded-lg border border-line focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+				>
 					<table
 						className="w-full text-sm"
 						aria-label={ __( 'Audit log', 'cliezoo' ) }
@@ -186,7 +227,7 @@ export default function AuditLog() {
 											{ formatTime( row.created_at ) }
 										</time>
 									</td>
-									<td className="px-3 py-2">
+									<td className="whitespace-nowrap px-3 py-2">
 										{ row.member?.label ?? (
 											<span className="text-muted">
 												{ __(
@@ -196,7 +237,7 @@ export default function AuditLog() {
 											</span>
 										) }
 									</td>
-									<td className="px-3 py-2">
+									<td className="whitespace-nowrap px-3 py-2">
 										<span className="me-2">
 											{ humanise( row.event ) }
 										</span>

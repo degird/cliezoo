@@ -54,6 +54,22 @@ final class ContactActions {
 		$contacts   = static fn(): Contacts => $plugin->get( Contacts::class );
 
 		$registry->add(
+			Op::make( 'contacts.duplicates', __( 'People who look like this one', 'cliezoo' ) )
+				->describe( __( 'Finds contacts with the same email or a name that starts the same, so one person is not added twice.', 'cliezoo' ) )
+				->input(
+					array(
+						'email' => Op::str( 190 ),
+						'name'  => Op::str( 190 ),
+					)
+				)
+				->allow( static fn( Actor $actor ): bool => $actor->is_staff() )
+				->run( static fn( Actor $actor, array $in ): array => $contacts()->alike( $actor, $in ) )
+				->rest( 'GET', '/contacts/duplicates' )
+				->readonly()
+				->with( array( 'mcp' => 'read' ) )
+		);
+
+		$registry->add(
 			Op::make( 'contacts.invite', __( 'Invite a contact to the portal', 'cliezoo' ) )
 				->describe( __( 'Gives this person a way in. With "notify" off the account is made quietly and nothing is sent, so you can tell them yourself.', 'cliezoo' ) )
 				->input(
@@ -150,7 +166,8 @@ final class ContactActions {
 						'update' => array( 'type' => 'boolean' ),
 					)
 				)
-				->allow( static fn( Actor $actor ): bool => $actor->is_staff() && ( $actor->is_admin() || $actor->allows( 'clients_edit' ) ) )
+				// The import right as well as the edit right (F-0367).
+				->allow( static fn( Actor $actor ): bool => $actor->is_staff() && ( $actor->is_admin() || ( $actor->allows( 'clients_edit' ) && $actor->allows( 'data_import' ) ) ) )
 				->run(
 					static fn( Actor $actor, array $in ): array => self::import( $plugin, $actor, $in )
 				)
@@ -171,7 +188,7 @@ final class ContactActions {
 	 * @return array<string, mixed>
 	 * @throws ActionError When the named client cannot be used.
 	 */
-	private static function import( Plugin $plugin, Actor $actor, array $in ): array {
+	public static function import( Plugin $plugin, Actor $actor, array $in ): array {
 		$service = $plugin->service( 'contacts' );
 		$client  = '' !== (string) ( $in['client'] ?? '' )
 			? $plugin->service( 'clients' )->load( $actor, (string) $in['client'], Policy::UPDATE )

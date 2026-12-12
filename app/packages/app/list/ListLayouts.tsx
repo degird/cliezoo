@@ -5,6 +5,7 @@
  * people are cards, anything with a date is a calendar. These draw the rows
  * the list already has — the same filter, sort and search — so switching
  * is looking, never a second query with its own idea of what is in it.
+ * The timeline (Gantt) is Pro's.
  */
 import { useMemo, useState, type DragEvent, type ReactNode } from 'react';
 import { __, sprintf } from '@wordpress/i18n';

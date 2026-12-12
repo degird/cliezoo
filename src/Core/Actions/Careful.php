@@ -36,13 +36,11 @@ final class Careful {
 		'conversations.schedule',
 		'conversations.send',
 		'credit_notes.send',
-		'docs.publish',
 		'documents.ask_to_sign',
 		'documents.send',
 		// Signs, with a person's saved signature.
 		'documents.sign_as_me',
 		'emails.send',
-		'forms.send',
 		'invoices.remind',
 		'invoices.send',
 		'portal.invite_colleague',

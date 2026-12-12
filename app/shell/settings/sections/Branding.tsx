@@ -9,7 +9,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import { Link } from '@tanstack/react-router';
 import { __, sprintf } from '@wordpress/i18n';
 import { getBoot } from '@cliezoo/data';
-import { Alert, Button, Select, TextField, cx } from '@cliezoo/ui';
+import { Alert, Button, Select, Switch, TextField, cx } from '@cliezoo/ui';
 import { Fieldset, SettingsForm, useSettings } from '../useSettings';
 import {
 	BACKGROUND_PRESETS,
@@ -55,6 +55,8 @@ export const BRANDING_DEFAULTS: Record< string, string > = {
 	sign_in_bg: '',
 	sign_in_accent: '',
 	sign_in_text_color: '',
+	email_text_color: '#0F172A',
+	email_signature: '',
 };
 
 /**
@@ -237,8 +239,13 @@ function AppPreview( {
 	const sidebarBg = pick( 'sidebar_bg', surface );
 	const sidebarText = pick( 'sidebar_text', dark ? '#94a3b8' : '#475569' );
 	const sidebarAccent = pick( 'sidebar_accent', accent );
+	// A picture of the app in the chosen colours, shown as they are: its
+	// words are not read out (the swatches above say what was chosen), so a
+	// colour somebody picks is never measured as text the page wrote.
 	return (
 		<div
+			aria-hidden="true"
+			data-brand-preview
 			className="flex h-36 overflow-hidden rounded-lg border border-line text-[0.7rem]"
 			style={ { backgroundColor: page, color: text } }
 		>
@@ -459,6 +466,41 @@ export default function Branding() {
 					onChange={ ( x ) => s.set( 'tagline', x ) }
 					errorMessage={ s.errors.tagline }
 				/>
+			</Fieldset>
+
+			<Fieldset
+				title={ __( 'Emails', 'cliezoo' ) }
+				description={ __(
+					'How what you send looks: the colour of the words, and the signature under every email.',
+					'cliezoo'
+				) }
+			>
+				{ colour(
+					'email_text_color',
+					__( 'Text colour', 'cliezoo' ),
+					'#0F172A'
+				) }
+				<Switch
+					isSelected={ false !== s.values.email_signature_enabled }
+					onChange={ ( on: boolean ) =>
+						s.set( 'email_signature_enabled', on )
+					}
+				>
+					{ __( 'Sign every email', 'cliezoo' ) }
+				</Switch>
+				{ false !== s.values.email_signature_enabled && (
+					<TextField
+						label={ __( 'Signature', 'cliezoo' ) }
+						description={ __(
+							'Plain text. A new line stays a new line.',
+							'cliezoo'
+						) }
+						multiline
+						value={ text( 'email_signature' ) }
+						onChange={ ( x ) => s.set( 'email_signature', x ) }
+						errorMessage={ s.errors.email_signature }
+					/>
+				) }
 			</Fieldset>
 
 			<Fieldset

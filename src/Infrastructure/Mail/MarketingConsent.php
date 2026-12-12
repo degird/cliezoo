@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-// phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Exception messages are returned as JSON by the REST layer and never printed as HTML.
+// phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Exception messages are returned as JSON by the REST layer and never printed as HTML (decision record 0002).
 
 /**
  * A list of addresses, not a flag on a record: somebody who unsubscribed
@@ -84,6 +84,28 @@ final class MarketingConsent {
 		$rows = $this->plugin->service( 'email_unsubscribes' )->repository()->where( array( 'email' => $email ), '-id', 1 );
 		$row  = $rows[0] ?? null;
 		return is_array( $row ) && empty( $row['resubscribed_at'] ) ? $row : null;
+	}
+
+	/**
+	 * Which of many addresses are unsubscribed, a few queries in all rather
+	 * than one an address (a bulk send's preview counts thousands).
+	 *
+	 * The same rule as unsubscribed(): an address's latest entry decides.
+	 *
+	 * @param string[] $emails Addresses.
+	 * @return array<string, true> Unsubscribed addresses, lowercased, as keys.
+	 */
+	public function unsubscribed_among( array $emails ): array {
+		$emails = array_values( array_unique( array_filter( array_map( static fn( $email ): string => strtolower( trim( (string) $email ) ), $emails ) ) ) );
+		$latest = array();
+		$repo   = $this->plugin->service( 'email_unsubscribes' )->repository();
+		foreach ( array_chunk( $emails, 500 ) as $chunk ) {
+			// In id order, so each address ends on its latest entry.
+			foreach ( $repo->where( array( 'email' => $chunk ), 'id' ) as $row ) {
+				$latest[ strtolower( (string) $row['email'] ) ] = empty( $row['resubscribed_at'] );
+			}
+		}
+		return array_fill_keys( array_keys( array_filter( $latest ) ), true );
 	}
 
 	/**
@@ -180,7 +202,9 @@ final class MarketingConsent {
 				'e' => rawurlencode( strtolower( trim( $email ) ) ),
 				's' => $this->sign( $email ),
 			),
-			home_url( '/cz/unsubscribe/' )
+			// Wherever the public pages are: a fixed /cz/ broke on plain
+			// permalinks and once the public base was moved (G-0315).
+			\Cliezoo\Core\App\AppRouter::public_url( 'unsubscribe/' )
 		);
 	}
 

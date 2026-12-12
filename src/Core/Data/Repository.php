@@ -99,7 +99,7 @@ final class Repository {
 	 */
 	public function find( int $id ): ?array {
 		global $wpdb;
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from the entity registry; every value is a placeholder passed to prepare().
+		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
 		$row = $wpdb->get_row( $wpdb->prepare( "SELECT {$this->select()} FROM {$this->entity->table()} t WHERE t.id = %d", $id ), ARRAY_A );
 		return $row ? $row : null;
 	}
@@ -115,7 +115,7 @@ final class Repository {
 		if ( ! $this->entity->public || ! Ulid::valid( $uid ) ) {
 			return null;
 		}
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from the entity registry; every value is a placeholder passed to prepare().
+		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
 		$row = $wpdb->get_row( $wpdb->prepare( "SELECT {$this->select()} FROM {$this->entity->table()} t WHERE t.uid = %s", $uid ), ARRAY_A );
 		return $row ? $row : null;
 	}
@@ -133,9 +133,9 @@ final class Repository {
 			return array();
 		}
 		$placeholders = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Table and column names come from the entity registry; every value is a placeholder passed to prepare().
-		$rows         = $wpdb->get_results( $wpdb->prepare( "SELECT {$this->select()} FROM {$this->entity->table()} t WHERE t.id IN ({$placeholders})", $ids ), ARRAY_A );
-		$out          = array();
+		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT {$this->select()} FROM {$this->entity->table()} t WHERE t.id IN ({$placeholders})", $ids ), ARRAY_A );
+		$out  = array();
 		foreach ( (array) $rows as $row ) {
 			$out[ (int) $row['id'] ] = $row;
 		}
@@ -171,7 +171,7 @@ final class Repository {
 				$query .= ' OFFSET ' . (int) $offset;
 			}
 		}
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from the entity registry; every value is a placeholder passed to prepare().
+		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
 		$rows = $args ? $wpdb->get_results( $wpdb->prepare( $query, $args ), ARRAY_A ) : $wpdb->get_results( $query, ARRAY_A );
 		return (array) $rows;
 	}
@@ -180,15 +180,18 @@ final class Repository {
 	 * One batch of rows in id order, for walking a whole table without
 	 * holding it in memory: export, reindex, migration.
 	 *
-	 * @param int  $after   Last id already handled (0 to start).
-	 * @param int  $limit   Batch size.
-	 * @param bool $trashed Include trashed rows.
+	 * @param int  $after        Last id already handled (0 to start).
+	 * @param int  $limit        Batch size.
+	 * @param bool $trashed      Include trashed rows.
+	 * @param bool $only_trashed Trashed rows and nothing else.
 	 * @return array<int, array<string, mixed>>
 	 */
-	public function batch( int $after = 0, int $limit = 500, bool $trashed = false ): array {
+	public function batch( int $after = 0, int $limit = 500, bool $trashed = false, bool $only_trashed = false ): array {
 		global $wpdb;
 		$sql = 't.id > %d';
-		if ( ! $trashed && $this->entity->soft_delete ) {
+		if ( $this->entity->soft_delete && $only_trashed ) {
+			$sql .= ' AND t.deleted_at IS NOT NULL';
+		} elseif ( ! $trashed && $this->entity->soft_delete ) {
 			$sql .= ' AND t.deleted_at IS NULL';
 		}
 		$query = "SELECT {$this->select()} FROM {$this->entity->table()} t WHERE {$sql} ORDER BY t.id ASC LIMIT %d";
@@ -243,10 +246,15 @@ final class Repository {
 	 *
 	 * @param array<string, mixed> $data       Column => value (already validated).
 	 * @param int|null             $created_by Member id.
+	 * @param bool                 $reread     Read the row back, with the
+	 *                                         database's defaults. A caller
+	 *                                         that does not use the answer
+	 *                                         (a log) passes false, and gets
+	 *                                         what it wrote plus the id.
 	 * @return array<string, mixed> The inserted row.
 	 * @throws \RuntimeException On database errors.
 	 */
-	public function insert( array $data, ?int $created_by = null ): array {
+	public function insert( array $data, ?int $created_by = null, bool $reread = true ): array {
 		global $wpdb;
 		$now = gmdate( 'Y-m-d H:i:s' );
 		if ( $this->entity->public && empty( $data['uid'] ) ) {
@@ -262,7 +270,7 @@ final class Repository {
 			throw new \RuntimeException( 'Could not save the record.' );
 		}
 		$data['id'] = (int) $wpdb->insert_id;
-		return (array) $this->find( $data['id'] );
+		return $reread ? (array) $this->find( $data['id'] ) : $data;
 	}
 
 	/**
@@ -332,7 +340,7 @@ final class Repository {
 			return array();
 		}
 		$placeholders = implode( ',', array_fill( 0, count( $uids ), '%s' ) );
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Table and column names come from the entity registry; every value is a placeholder passed to prepare().
+		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
 		return array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$this->entity->table()} WHERE uid IN ({$placeholders})", $uids ) ) );
 	}
 
@@ -351,9 +359,9 @@ final class Repository {
 		$title  = $this->entity->has_column( $this->entity->title_field ) ? 't.' . $this->entity->title_field : "''";
 		$number = '' !== $this->entity->series ? 't.number' : 'NULL';
 		$in     = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Table and column names come from the entity registry; every value is a placeholder passed to prepare().
-		$rows   = $wpdb->get_results( $wpdb->prepare( "SELECT t.id, t.uid, {$title} AS label, {$number} AS number FROM {$this->entity->table()} t WHERE t.id IN ({$in})", $ids ), ARRAY_A );
-		$out    = array();
+		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT t.id, t.uid, {$title} AS label, {$number} AS number FROM {$this->entity->table()} t WHERE t.id IN ({$in})", $ids ), ARRAY_A );
+		$out  = array();
 		foreach ( (array) $rows as $row ) {
 			$out[ (int) $row['id'] ] = array(
 				'uid'    => (string) $row['uid'],
@@ -416,8 +424,8 @@ final class Repository {
 		$order_sql = implode( ', ', $order );
 		$sql       = "SELECT {$this->select()} FROM {$this->entity->table()} t WHERE {$where_sql}{$cursor_sql} ORDER BY {$order_sql}, t.id {$dir} LIMIT %d OFFSET %d";
 		$started   = microtime( true );
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from the entity registry; every value is a placeholder passed to prepare().
-		$rows      = (array) $wpdb->get_results( $wpdb->prepare( $sql, array_merge( $args, $cursor_args, array( $limit + 1, $offset ) ) ), ARRAY_A );
+		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
+		$rows = (array) $wpdb->get_results( $wpdb->prepare( $sql, array_merge( $args, $cursor_args, array( $limit + 1, $offset ) ) ), ARRAY_A );
 		$this->watch_the_clock( $sql, $started );
 		$more = count( $rows ) > $limit;
 		$rows = array_slice( $rows, 0, $limit );
@@ -500,9 +508,9 @@ final class Repository {
 		list( $where_sql, $args ) = $this->where_clause( $query, $scope );
 		$sum_sql                  = '' !== $sum ? "SUM(t.{$sum})" : '0';
 		$sql                      = "SELECT t.{$group_by} AS g, COUNT(*) AS c, {$sum_sql} AS s FROM {$this->entity->table()} t WHERE {$where_sql} GROUP BY t.{$group_by}";
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from the entity registry; every value is a placeholder passed to prepare().
-		$rows                     = $args ? $wpdb->get_results( $wpdb->prepare( $sql, $args ), ARRAY_A ) : $wpdb->get_results( $sql, ARRAY_A );
-		$out                      = array();
+		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
+		$rows = $args ? $wpdb->get_results( $wpdb->prepare( $sql, $args ), ARRAY_A ) : $wpdb->get_results( $sql, ARRAY_A );
+		$out  = array();
 		foreach ( (array) $rows as $row ) {
 			$out[ (string) $row['g'] ] = array(
 				'count' => (int) $row['c'],
@@ -692,7 +700,7 @@ final class Repository {
 	private function count_where( string $where_sql, array $args ): int {
 		global $wpdb;
 		$sql = "SELECT COUNT(*) FROM {$this->entity->table()} t WHERE {$where_sql}";
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from the entity registry; every value is a placeholder passed to prepare().
+		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
 		return (int) ( $args ? $wpdb->get_var( $wpdb->prepare( $sql, $args ) ) : $wpdb->get_var( $sql ) );
 	}
 

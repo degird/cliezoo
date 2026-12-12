@@ -11,7 +11,7 @@ import {
 	useQuery,
 	useQueryClient,
 } from '@cliezoo/data';
-import { Button, ErrorState, Skeleton, cx } from '@cliezoo/ui';
+import { Button, ErrorState, Skeleton, cx, ProBadgeSlot } from '@cliezoo/ui';
 import { PageHeader } from '../../shell/Page';
 import { FileBrowser } from './FileBrowser';
 import { RecentStrip } from '../dashboard/widgets/Recent';
@@ -26,7 +26,12 @@ interface Usage {
 	files: number;
 }
 
-export default function FilesScreen() {
+export default function FilesScreen( {
+	startInLibrary = false,
+}: {
+	/** Opened from the Library's own place in the sidebar (F-0069). */
+	startInLibrary?: boolean;
+} = {} ) {
 	// A folder and a file can both be linked to — from search, from a
 	// notification, from an activity line — so the URL is where "where am
 	// I" lives, and walking into a folder writes it back.
@@ -44,7 +49,7 @@ export default function FilesScreen() {
 	useEffect( () => {
 		queries.invalidateQueries( { queryKey: [ 'dashboard', 'recents' ] } );
 	}, [ folder, queries ] );
-	const [ library, setLibrary ] = useState( false );
+	const [ library, setLibrary ] = useState( startInLibrary );
 
 	const openFolder = ( uid: string ) =>
 		navigate( {
@@ -56,7 +61,12 @@ export default function FilesScreen() {
 	return (
 		<>
 			<PageHeader
-				title={ __( 'Files', 'cliezoo' ) }
+				// Named for what is shown, so /library does not say "Files".
+				title={
+					library
+						? __( 'Library', 'cliezoo' )
+						: __( 'Files', 'cliezoo' )
+				}
 				actions={
 					! getBoot().user?.client && (
 						<Button onPress={ () => setLibrary( ! library ) }>
@@ -76,6 +86,7 @@ export default function FilesScreen() {
 				/>
 				<UsageMeter />
 				<div className="flex flex-wrap gap-2">
+					<ProBadgeSlot id="files.storage-menu" variant="chip" />
 				</div>
 				{ library ? (
 					<Suspense fallback={ <Skeleton className="h-64" /> }>

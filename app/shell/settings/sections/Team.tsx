@@ -4,7 +4,6 @@
  */
 import { Suspense, lazy, useState } from 'react';
 import { __, _n, sprintf } from '@wordpress/i18n';
-import { Slot } from '../../../packages/app/slot';
 import { MoreHorizontal, UserPlus } from 'lucide-react';
 import {
 	api,
@@ -59,6 +58,44 @@ const ASSIGNABLE = [
 	'contractor',
 	'readonly',
 ];
+
+/**
+ * The staff roles as the server has them — the built-in ones in these
+ * words, and any a studio made itself (Cliezoo Pro) in its own.
+ */
+function useRoles(): {
+	labels: Record< string, string >;
+	assignable: string[];
+} {
+	const roles = useQuery( {
+		queryKey: [ 'roles' ],
+		staleTime: 60_000,
+		queryFn: async () =>
+			(
+				await api.get< {
+					roles: Array< {
+						key: string;
+						label: string;
+						client: boolean;
+					} >;
+				} >( '/roles' )
+			).data,
+	} );
+	const labels = ROLE_LABELS();
+	const assignable = [ ...ASSIGNABLE ];
+	for ( const role of roles.data?.roles ?? [] ) {
+		if ( role.client || role.key in labels ) {
+			continue;
+		}
+		// An AI agent's role is named like any other, so its row does not
+		// show "ai_agent"; it is never offered when choosing a role.
+		labels[ role.key ] = role.label;
+		if ( 'ai_agent' !== role.key ) {
+			assignable.push( role.key );
+		}
+	}
+	return { labels, assignable };
+}
 
 /**
  * How many people are on the team, and that there is no ceiling.
@@ -139,7 +176,7 @@ function InviteDialog( {
 	const [ message, setMessage ] = useState( '' );
 	const [ busy, setBusy ] = useState( false );
 	const [ error, setError ] = useState< ApiError | null >( null );
-	const labels = ROLE_LABELS();
+	const { labels, assignable } = useRoles();
 	const send = async () => {
 		setBusy( true );
 		setError( null );
@@ -202,7 +239,7 @@ function InviteDialog( {
 				/>
 				<Select
 					label={ __( 'Role', 'cliezoo' ) }
-					items={ ASSIGNABLE.map( ( id ) => ( {
+					items={ assignable.map( ( id ) => ( {
 						id,
 						label: labels[ id ],
 					} ) ) }
@@ -230,7 +267,7 @@ export default function Team() {
 	const [ newRole, setNewRole ] = useState( 'member' );
 	const [ transferTo, setTransferTo ] = useState< Row | null >( null );
 	const [ password, setPassword ] = useState( '' );
-	const labels = ROLE_LABELS();
+	const { labels, assignable } = useRoles();
 	const refresh = () =>
 		client.invalidateQueries( { queryKey: [ 'members' ] } );
 
@@ -442,7 +479,7 @@ export default function Team() {
 			>
 				<Select
 					label={ __( 'Role', 'cliezoo' ) }
-					items={ ASSIGNABLE.map( ( id ) => ( {
+					items={ assignable.map( ( id ) => ( {
 						id,
 						label: labels[ id ],
 					} ) ) }
@@ -500,8 +537,6 @@ export default function Team() {
 					autoComplete="current-password"
 				/>
 			</Dialog>
-
-			<Slot name="settings.team" />
 		</div>
 	);
 }

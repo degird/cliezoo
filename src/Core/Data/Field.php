@@ -612,7 +612,10 @@ final class Field {
 				// because that is what the column holds.
 				$schema['type']                 = array( 'integer', 'object', 'null' );
 				$schema['properties']           = array(
-					'amount'   => array( 'type' => 'integer' ),
+					'amount'   => array(
+						'type'        => 'integer',
+						'description' => 'In the currency\'s minor units (2500 is 25.00 in USD).',
+					),
 					'currency' => array(
 						'type'    => 'string',
 						'pattern' => '^[A-Z]{3}$',
@@ -675,6 +678,10 @@ final class Field {
 		}
 		if ( null !== $this->min ) {
 			$schema['minimum'] = $this->min;
+			// Money sent as { amount, currency } is held to it as well.
+			if ( 'money' === $this->type ) {
+				$schema['properties']['amount']['minimum'] = $this->min;
+			}
 		}
 		if ( null !== $this->max_value ) {
 			$schema['maximum'] = $this->max_value;

@@ -169,7 +169,7 @@ final class ArchiveInspector {
 	public static function inspect_file( string $path, string $extension ): void {
 		self::$inflated = 0;
 		$size           = (int) filesize( $path );
-		$handle = fopen( LocalDriver::local( $path ), 'rb' );
+		$handle         = fopen( LocalDriver::local( $path ), 'rb' );
 		if ( false === $handle ) {
 			throw self::unreadable();
 		}
@@ -179,13 +179,15 @@ final class ArchiveInspector {
 					return '';
 				}
 				fseek( $handle, $offset );
-				$out = '';
-				while ( strlen( $out ) < $length && ! feof( $handle ) ) {
-					$piece = fread( $handle, $length - strlen( $out ) );
+				$out  = '';
+				$left = $length;
+				while ( $left > 0 && ! feof( $handle ) ) {
+					$piece = fread( $handle, $left );
 					if ( false === $piece || '' === $piece ) {
 						break;
 					}
-					$out .= $piece;
+					$out  .= $piece;
+					$left -= strlen( $piece );
 				}
 				return $out;
 			};
@@ -347,7 +349,10 @@ final class ArchiveInspector {
 	 * @throws ActionError When it does.
 	 */
 	public static function assert_no_hidden_entries( string $bytes ): void {
-		foreach ( array( "PK\x03\x04" => array( 26, 30 ), "PK\x01\x02" => array( 28, 46 ) ) as $signature => $where ) {
+		foreach ( array(
+			"PK\x03\x04" => array( 26, 30 ),
+			"PK\x01\x02" => array( 28, 46 ),
+		) as $signature => $where ) {
 			$at = strpos( $bytes, $signature );
 			while ( false !== $at ) {
 				$length = unpack( 'v', (string) substr( $bytes, $at + $where[0], 2 ) );
@@ -526,7 +531,7 @@ final class ArchiveInspector {
 				'usize'  => (int) $row['usize'],
 				'offset' => (int) $row['offset'],
 			);
-			$p += 46 + (int) $row['name'] + (int) $row['extra'] + (int) $row['comment'];
+			$p        += 46 + (int) $row['name'] + (int) $row['extra'] + (int) $row['comment'];
 			if ( count( $entries ) > self::MOST_ENTRIES ) {
 				throw self::unreadable();
 			}

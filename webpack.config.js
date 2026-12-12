@@ -12,23 +12,26 @@
  * WordPress packages and React come from core script handles.
  */
 const path = require( 'path' );
-const webpack = require( 'webpack' );
 const defaults = require( '@wordpress/scripts/config/webpack.config' );
 const DependencyExtractionWebpackPlugin = require( '@wordpress/dependency-extraction-webpack-plugin' );
+// eslint-disable-next-line import/no-extraneous-dependencies -- webpack is @wordpress/scripts' own, the version it builds with.
+const webpack = require( 'webpack' );
 
 const base = Array.isArray( defaults ) ? defaults[ 0 ] : defaults;
+const PACKAGES = [ 'data', 'ui', 'app' ];
 
 /**
- * Says at the top of every compiled file where its source is. Added after
- * minification (the REPORT stage), so the minifier cannot strip it.
+ * Says at the top of every compiled file where its human-readable source
+ * is (WordPress.org guideline 4). Added after minification (the REPORT
+ * stage), so the minifier cannot strip it.
  */
-const sourceBanner = new webpack.BannerPlugin( {
-	banner: '/*! Cliezoo, compiled with webpack. Human-readable source: the app/ folder of this plugin. Rebuild with: npm ci && npm run build (see readme.txt, "Source code and build"). */',
-	raw: true,
-	test: /\.(js|css)$/,
-	stage: webpack.Compilation.PROCESS_ASSETS_STAGE_REPORT,
-} );
-const PACKAGES = [ 'data', 'ui', 'app' ];
+const sourceBanner = () =>
+	new webpack.BannerPlugin( {
+		banner: '/*! Cliezoo, compiled with webpack from TypeScript/React and CSS. Source: https://github.com/degird/cliezoo (folder app/; build: npm ci && npm run build). */',
+		raw: true,
+		test: /.(js|css)$/,
+		stage: webpack.Compilation.PROCESS_ASSETS_STAGE_REPORT,
+	} );
 
 /**
  * Dependency extraction with the @cliezoo/* mapping.
@@ -266,7 +269,7 @@ const bundle = ( name, file, library, standalone = false ) => ( {
 	plugins: [
 		...base.plugins.filter( keepPlugin ),
 		extraction( standalone ),
-		sourceBanner,
+		sourceBanner(),
 	],
 } );
 
@@ -275,4 +278,11 @@ module.exports = [
 	bundle( 'ui', 'packages/ui/index.ts', true ),
 	bundle( 'app', 'packages/app/index.tsx', true ),
 	bundle( 'public', 'public/index.tsx', false, true ),
+	// The host page's half of an embed: sizes the frame and listens to nothing
+	// else. No React, no CSS, and it runs on a studio's own website, so it is
+	// measured against a budget of its own.
+	bundle( 'embed', 'embed/index.ts', false ),
+	// The editor half of the blocks. wp-admin, so nothing from the app and no
+	// Tailwind: the editor's own components are the right ones there.
+	bundle( 'blocks', 'blocks/index.tsx', false ),
 ];

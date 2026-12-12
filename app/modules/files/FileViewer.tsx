@@ -5,13 +5,15 @@
  * picture, a page of a PDF, a moment in a video — so it is searched,
  * notified, resolved and exported by the machinery that already does that
  * for every other record. The viewer does not own a commenting system; it
- * owns a coordinate.
+ * owns a coordinate. Pins, like approving, are proofing: they are offered
+ * where files are reviewed (Cliezoo Pro), and otherwise a file has its
+ * comments.
  *
  * Pictures, PDFs, video, audio and text are shown here; anything else is
  * offered as a download. What the browser is handed is a short-lived link
  * the server signs, never the API's credential.
  */
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { __, _n, sprintf } from '@wordpress/i18n';
 import { copyText } from '../../packages/app/copy';
 import {
@@ -27,7 +29,6 @@ import {
 	Pencil,
 	RotateCcw,
 	Trash2,
-	Undo2,
 } from 'lucide-react';
 import {
 	api,
@@ -60,9 +61,18 @@ import { WatchButton } from '../../packages/app/WatchButton';
 import { recordPath } from '../../packages/app/registry';
 import { Link } from '@tanstack/react-router';
 import { download, sizeLine, type FileRow } from './FileList';
-import { EmbedFrame, LinkCard } from './EmbedFrame';
-import type { EmbedFile } from './embedBits';
-import { Slot } from '../../packages/app/slot';
+import { EmbedFrame, LinkCard } from '../embeds/EmbedFrame';
+// Adding an embed is a deliberate, occasional act, so the dialog
+// arrives when it is asked for rather than with every screen.
+const EmbedDialog = lazy( () =>
+	import(
+		/* webpackChunkName: "embed-dialog" */ '../embeds/EmbedDialog'
+	).then( ( m ) => ( {
+		default: m.EmbedDialog,
+	} ) )
+);
+import type { EmbedFile } from '../embeds/bits';
+import { Slot, useSlotHasFills } from '../../packages/app/slot';
 
 /** How many pins one file shows. Beyond this, the thread is the place. */
 const PIN_LIMIT = 200;
@@ -82,6 +92,12 @@ export interface Anchor {
 	page?: number;
 	/** A moment in a video or a recording, in seconds. */
 	t?: number;
+	/** Where a stretch of a recording ends, when it is about a stretch. */
+	t2?: number;
+	/** The version of the file it was said about (1 when not said). */
+	v?: number;
+	/** Something drawn (an add-on's markup), kept with the comment. */
+	shape?: Record< string, unknown >;
 }
 
 export type Look = 'image' | 'pdf' | 'video' | 'audio' | 'text' | 'none';
@@ -211,6 +227,14 @@ export function anchorLabel( anchor: Anchor ): string {
 			anchor.page
 		);
 	}
+	if ( undefined !== anchor.t && undefined !== anchor.t2 ) {
+		return sprintf(
+			/* translators: 1: where a stretch of a recording starts, 2: where it ends. */
+			__( 'From %1$s to %2$s', 'cliezoo' ),
+			timecode( anchor.t ),
+			timecode( anchor.t2 )
+		);
+	}
 	if ( undefined !== anchor.t ) {
 		return sprintf(
 			/* translators: %s: a moment in a recording, like 1:05. */
@@ -276,8 +300,11 @@ export default function FileViewer( {
 	const [ page, setPage ] = useState( 1 );
 	const [ show, setShow ] = useState< Show >( 'all' );
 	const [ renaming, setRenaming ] = useState< string | null >( null );
-	const [ asking, setAsking ] = useState< string | null >( null );
+	const [ settings, setSettings ] = useState( false );
 	const team = 'staff' === getBoot().user?.kind;
+	// Approving it, asking for changes, and pinning a comment to a part of
+	// it, where something reviews files (Cliezoo Pro's proofing).
+	const reviews = useSlotHasFills( 'file.review' );
 
 	const file = useQuery( {
 		queryKey: [ 'files', 'one', uid ],
@@ -465,11 +492,18 @@ export default function FileViewer( {
 
 	const say = async ( message: { body: string; internal: boolean } ) => {
 		// A reply goes under what it answers; a new comment may point.
+		// Once a file has versions, each comment says which one it was
+		// about.
+		const version = record?.version ?? 1;
 		let where = {};
 		if ( answering ) {
 			where = { parent: answering.uid };
 		} else if ( pending ) {
-			where = { anchor: pending };
+			where = {
+				anchor: version > 1 ? { ...pending, v: version } : pending,
+			};
+		} else if ( version > 1 ) {
+			where = { anchor: { v: version } };
 		}
 		await api.post( '/comments', {
 			object_type: 'files',
@@ -498,31 +532,6 @@ export default function FileViewer( {
 			await queries.invalidateQueries( {
 				queryKey: [ 'files', 'pins', uid ],
 			} );
-		} catch ( error ) {
-			toast.error( ( error as ApiError ).message );
-		}
-	};
-
-	const approve = async () => {
-		try {
-			await api.post( `/files/${ uid }/approve`, {
-				approved: ! record?.approved_at,
-			} );
-			await refresh();
-		} catch ( error ) {
-			toast.error( ( error as ApiError ).message );
-		}
-	};
-
-	const askForChanges = async ( note: string ) => {
-		try {
-			await api.post( `/files/${ uid }/changes`, { note } );
-			await queries.invalidateQueries( {
-				queryKey: [ 'files', 'pins', uid ],
-			} );
-			await refresh();
-			setAsking( null );
-			toast.success( __( 'Changes asked for.', 'cliezoo' ) );
 		} catch ( error ) {
 			toast.error( ( error as ApiError ).message );
 		}
@@ -583,11 +592,16 @@ export default function FileViewer( {
 		}
 		return 'resolved' === show ? pin.resolved : true;
 	} );
-	const spots = all.filter(
-		( pin ) => undefined !== pin.anchor?.x && undefined !== pin.anchor?.y
-	);
+	const spots = reviews
+		? all.filter(
+				( pin ) =>
+					undefined !== pin.anchor?.x && undefined !== pin.anchor?.y
+			)
+		: [];
 	const pointable =
-		[ 'image', 'pdf', 'video', 'audio' ].includes( look ) && ! broken;
+		reviews &&
+		[ 'image', 'pdf', 'video', 'audio' ].includes( look ) &&
+		! broken;
 	const openCount = all.filter( ( pin ) => ! pin.resolved ).length;
 
 	return (
@@ -603,7 +617,9 @@ export default function FileViewer( {
 						// rather than left for somebody to work out.
 						[
 							sizeLine( record ),
-							reviewLine( record ),
+							reviews && ! record.approvals_off
+								? reviewLine( record )
+								: '',
 							record.locked ? __( 'Locked', 'cliezoo' ) : '',
 						]
 							.filter( Boolean )
@@ -615,6 +631,11 @@ export default function FileViewer( {
 					<Button variant="ghost" onPress={ close }>
 						{ __( 'Close', 'cliezoo' ) }
 					</Button>
+					{ !! record && 'embed' === record.kind && team && (
+						<Button onPress={ () => setSettings( true ) }>
+							{ __( 'Embed settings', 'cliezoo' ) }
+						</Button>
+					) }
 					{ !! record && (
 						<Button
 							icon={ <Download size={ 15 } aria-hidden="true" /> }
@@ -630,26 +651,22 @@ export default function FileViewer( {
 							label={ record.name }
 						/>
 					) }
-					{ canReview( record ) && ! record?.approved_at && (
-						<Button
-							icon={ <Undo2 size={ 15 } aria-hidden="true" /> }
-							onPress={ () => setAsking( '' ) }
-						>
-							{ __( 'Ask for changes', 'cliezoo' ) }
-						</Button>
-					) }
+					{ /* Approve it, or ask for changes (Cliezoo Pro's proofing). */ }
 					{ canReview( record ) && (
-						<Button
-							variant={
-								record?.approved_at ? 'ghost' : 'primary'
-							}
-							icon={ <Check size={ 15 } aria-hidden="true" /> }
-							onPress={ approve }
-						>
-							{ record?.approved_at
-								? __( 'Take the approval back', 'cliezoo' )
-								: __( 'Approve it', 'cliezoo' ) }
-						</Button>
+						<Slot
+							name="file.review"
+							variant="chip"
+							props={ {
+								file: uid,
+								record,
+								onChanged: async () => {
+									await queries.invalidateQueries( {
+										queryKey: [ 'files', 'pins', uid ],
+									} );
+									await refresh();
+								},
+							} }
+						/>
 					) }
 				</>
 			) }
@@ -690,6 +707,11 @@ export default function FileViewer( {
 					{ /* Filled by an add-on (its badge until then), and told which file. */ }
 					<Slot
 						name="file.viewer"
+						variant="chip"
+						props={ { file: uid } }
+					/>
+					<Slot
+						name="file.menu"
 						variant="chip"
 						props={ { file: uid } }
 					/>
@@ -905,6 +927,18 @@ export default function FileViewer( {
 													: number + 1 }
 											</span>
 										) ) }
+										{ /* An add-on draws here: markup on the picture, and the drawing of it. */ }
+										<Slot
+											name="file.stage"
+											badge={ false }
+											props={ {
+												file: uid,
+												pins: all,
+												pending,
+												onPending: setPending,
+												version: record.version ?? 1,
+											} }
+										/>
 									</span>
 								) }
 								{ 'pdf' === look && !! src && (
@@ -983,7 +1017,18 @@ export default function FileViewer( {
 										) }
 									</p>
 								) }
-								{ 'none' === look && (
+								{ 'none' === look && !! record.picture && (
+									<img
+										src={ record.picture }
+										alt={ sprintf(
+											/* translators: %s: a file name. */
+											__( 'A preview of %s', 'cliezoo' ),
+											record.name
+										) }
+										className="mx-auto block max-h-[60vh] w-auto"
+									/>
+								) }
+								{ 'none' === look && ! record.picture && (
 									<p className="p-10 text-center text-sm text-muted">
 										{ __(
 											'This kind of file is not shown here. Download it to look at it.',
@@ -1012,19 +1057,34 @@ export default function FileViewer( {
 										}
 									/>
 								) }
-								<Button
-									size="sm"
-									icon={
-										<MessageSquarePlus
-											size={ 15 }
-											aria-hidden="true"
-										/>
-									}
-									isDisabled={ ! pointable || ! src }
-									onPress={ point }
-								>
-									{ pointLabel( look, placing ) }
-								</Button>
+								{ reviews && (
+									<Button
+										size="sm"
+										icon={
+											<MessageSquarePlus
+												size={ 15 }
+												aria-hidden="true"
+											/>
+										}
+										isDisabled={ ! pointable || ! src }
+										onPress={ point }
+									>
+										{ pointLabel( look, placing ) }
+									</Button>
+								) }
+								{ /* An add-on's other ways to point: drawing, a stretch of a recording. */ }
+								<Slot
+									name="file.compose"
+									badge={ false }
+									props={ {
+										file: uid,
+										look,
+										player,
+										pending,
+										onPending: setPending,
+										ready: pointable && !! src,
+									} }
+								/>
 								{ placing && (
 									<span className="text-xs text-muted">
 										{ __(
@@ -1060,7 +1120,8 @@ export default function FileViewer( {
 										</Button>
 									</span>
 								) }
-								{ ! pointable &&
+								{ reviews &&
+									! pointable &&
 									'none' !== look &&
 									! broken && (
 										<span className="text-xs text-subtle">
@@ -1133,10 +1194,12 @@ export default function FileViewer( {
 					) }
 					{ pins.data && 0 === pins.data.length && (
 						<p className="text-sm text-muted">
-							{ __(
-								'Nothing yet. Point at the part you mean, so nobody has to guess which logo you meant.',
-								'cliezoo'
-							) }
+							{ reviews
+								? __(
+										'Nothing yet. Point at the part you mean, so nobody has to guess which logo you meant.',
+										'cliezoo'
+									)
+								: __( 'Nothing yet.', 'cliezoo' ) }
 						</p>
 					) }
 
@@ -1185,9 +1248,10 @@ export default function FileViewer( {
 											</Badge>
 										) }
 									</p>
-									<p className="mt-1 whitespace-pre-line text-sm text-fg">
+									{ /* A div: the body brings its own paragraphs. */ }
+									<div className="mt-1 whitespace-pre-line text-sm text-fg">
 										<MessageBody body={ pin.body } />
-									</p>
+									</div>
 									{ repliesTo( pin ).length > 0 && (
 										<ul
 											className="mt-2 space-y-2 border-s-2 border-line ps-3"
@@ -1336,49 +1400,16 @@ export default function FileViewer( {
 				</Dialog>
 			) }
 
-			{ null !== asking && (
-				<Dialog
-					isOpen
-					onOpenChange={ ( open ) => ! open && setAsking( null ) }
-					title={ __( 'Ask for changes', 'cliezoo' ) }
-					description={
-						record?.comments_off
-							? __(
-									'The file is marked as needing changes. Comments are off in this folder, so there is no note to add.',
-									'cliezoo'
-								)
-							: __(
-									'The file is marked as needing changes, and what you write goes into its conversation.',
-									'cliezoo'
-								)
-					}
-					footer={ ( close ) => (
-						<>
-							<Button variant="ghost" onPress={ close }>
-								{ __( 'Cancel', 'cliezoo' ) }
-							</Button>
-							<Button
-								variant="primary"
-								onPress={ () => askForChanges( asking ) }
-							>
-								{ __( 'Ask for changes', 'cliezoo' ) }
-							</Button>
-						</>
-					) }
-				>
-					{ ! record?.comments_off && (
-						<TextField
-							label={ __( 'What should change?', 'cliezoo' ) }
-							multiline
-							rows={ 4 }
-							value={ asking }
-							onChange={ setAsking }
-							maxLength={ 5000 }
-						/>
-					) }
-				</Dialog>
+			{ settings && !! record && (
+				<Suspense fallback={ null }>
+					<EmbedDialog
+						isOpen
+						onOpenChange={ () => setSettings( false ) }
+						editing={ record as EmbedFile }
+						onSaved={ () => file.refetch() }
+					/>
+				</Suspense>
 			) }
-
 		</Dialog>
 	);
 }
@@ -1405,7 +1436,7 @@ function Where( {
 				{ path ? (
 					<Link
 						to={ path.split( '?' )[ 0 ] }
-						className="text-accent-fg hover:underline"
+						className="text-accent-fg underline"
 					>
 						{ location.attached.label }
 					</Link>
@@ -1430,7 +1461,7 @@ function Where( {
 					<Link
 						to="/files"
 						search={ { folder: folder.uid } as never }
-						className="text-accent-fg hover:underline"
+						className="text-accent-fg underline"
 					>
 						{ folder.name }
 					</Link>

@@ -6,7 +6,13 @@
  */
 import { useEffect, useState } from 'react';
 import { __, sprintf } from '@wordpress/i18n';
-import { api, useQuery, useQueryClient, type ApiError } from '@cliezoo/data';
+import {
+	api,
+	todayHere,
+	useQuery,
+	useQueryClient,
+	type ApiError,
+} from '@cliezoo/data';
 import {
 	Alert,
 	Button,
@@ -65,6 +71,20 @@ function SeriesCard( { row }: { row: Series } ) {
 		draft.next_value >= 1;
 	const set = ( values: Partial< Series > ) =>
 		setDraft( ( current ) => ( { ...current, ...values } ) );
+	// Unchanged, the server's own answer, which knows a new year starts the
+	// count again; being edited, worked out here on the workspace's day,
+	// not the browser's.
+	let next = '—';
+	if ( ! dirty && row.preview ) {
+		next = row.preview;
+	} else if ( valid ) {
+		next = previewNumber(
+			draft.prefix,
+			draft.pattern,
+			draft.next_value,
+			new Date( todayHere() + 'T12:00:00' )
+		);
+	}
 
 	const save = async () => {
 		setBusy( true );
@@ -102,13 +122,7 @@ function SeriesCard( { row }: { row: Series } ) {
 					{ sprintf(
 						/* translators: %s: the next record number, e.g. "CLI-00012". */
 						__( 'Next: %s', 'cliezoo' ),
-						valid
-							? previewNumber(
-									draft.prefix,
-									draft.pattern,
-									draft.next_value
-								)
-							: '—'
+						next
 					) }
 				</p>
 			</div>

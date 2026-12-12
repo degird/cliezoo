@@ -782,6 +782,13 @@ export function Composer( {
 					</div>
 				) }
 			</div>
+			{ /* Who else is writing here, and saying that this person is
+			     (Pro's typing indicators). */ }
+			<Slot
+				name="composer.typing"
+				badge={ false }
+				props={ { type, uid, typing: '' !== text.trim() } }
+			/>
 
 			{ files.length > 0 && (
 				<ul className="flex flex-wrap gap-1.5 px-3 pb-2">

@@ -56,6 +56,53 @@ export const FONTS: FontChoice[] = [
 	// Inter is part of the app stylesheet already.
 	{ id: 'inter', name: 'Inter' },
 	{ id: 'system', name: '' },
+	// The rest ship inside the plugin (open licences, docs/decisions/
+	// OWNER-2026-10-28.md) and load only once chosen.
+	{
+		id: 'open-sans',
+		name: 'Open Sans',
+		load: () => import( '@fontsource-variable/open-sans/wght.css' ),
+	},
+	{
+		id: 'roboto',
+		name: 'Roboto',
+		load: () => import( '@fontsource-variable/roboto/wght.css' ),
+	},
+	{
+		id: 'google-sans',
+		name: 'Google Sans',
+		load: () => import( '@fontsource-variable/google-sans/wght.css' ),
+	},
+	{
+		id: 'roboto-mono',
+		name: 'Roboto Mono',
+		load: () => import( '@fontsource-variable/roboto-mono/wght.css' ),
+	},
+	{
+		id: 'rubik',
+		name: 'Rubik',
+		load: () => import( '@fontsource-variable/rubik/wght.css' ),
+	},
+	{
+		id: 'jetbrains-mono',
+		name: 'JetBrains Mono',
+		load: () => import( '@fontsource-variable/jetbrains-mono/wght.css' ),
+	},
+	{
+		id: 'montserrat',
+		name: 'Montserrat',
+		load: () => import( '@fontsource-variable/montserrat/wght.css' ),
+	},
+	{
+		id: 'arimo',
+		name: 'Arimo',
+		load: () => import( '@fontsource-variable/arimo/wght.css' ),
+	},
+	{
+		id: 'dm-sans',
+		name: 'DM Sans',
+		load: () => import( '@fontsource-variable/dm-sans/wght.css' ),
+	},
 ];
 
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -215,14 +262,17 @@ export function setAccent( accent: unknown ): void {
 	if ( ! isHex( accent ) ) {
 		return;
 	}
-	const root = document.documentElement;
-	root.style.setProperty( '--cz-accent', accent );
-	root.style.setProperty(
-		'--cz-accent-hover',
-		`color-mix(in oklab, ${ accent } 85%, black)`
-	);
-	root.style.setProperty( '--cz-accent-text', accent );
-	root.style.setProperty( '--cz-focus-ring', accent );
+	// The body too: tokens.css declares the house accent on `.cliezoo-app`,
+	// which is the body, and that would hide one set on the root alone.
+	for ( const place of [ document.documentElement, document.body ] ) {
+		place.style.setProperty( '--cz-accent', accent );
+		place.style.setProperty(
+			'--cz-accent-hover',
+			`color-mix(in oklab, ${ accent } 85%, black)`
+		);
+		place.style.setProperty( '--cz-accent-text', accent );
+		place.style.setProperty( '--cz-focus-ring', accent );
+	}
 }
 
 /**

@@ -36,9 +36,11 @@ function useSections(): SettingsSection[] {
 		.sort( ( a, b ) => ( a.order ?? 50 ) - ( b.order ?? 50 ) );
 }
 
-const components = new Map< string, ComponentType >();
+const components = new Map< string, ComponentType< { id?: string } > >();
 
-function sectionComponent( section: SettingsSection ): ComponentType {
+function sectionComponent(
+	section: SettingsSection
+): ComponentType< { id?: string } > {
 	let component = components.get( section.id );
 	if ( ! component ) {
 		component = lazy( section.component );
@@ -57,7 +59,7 @@ function SectionNav( {
 	return (
 		<nav
 			aria-label={ __( 'Settings sections', 'cliezoo' ) }
-			className="space-y-5"
+			className="divide-y divide-line"
 		>
 			{ GROUPS().map( ( [ group, label ] ) => {
 				const items = sections.filter( ( s ) => s.group === group );
@@ -65,7 +67,7 @@ function SectionNav( {
 					return null;
 				}
 				return (
-					<div key={ group }>
+					<div key={ group } className="py-3 first:pt-0 last:pb-0">
 						<h2 className="mb-1 px-2.5 text-[0.7rem] font-semibold uppercase tracking-wider text-subtle">
 							{ label }
 						</h2>
@@ -227,9 +229,9 @@ export default function SettingsSectionPage() {
 				</aside>
 				<div className="min-w-0 flex-1 space-y-5">
 					<Suspense fallback={ <Skeleton className="h-64" /> }>
-						<Component />
+						<Component id={ section.id } />
 					</Suspense>
-					{ /* An add-on's part of this section. */ }
+					{ /* An add-on's part of this section, or the PRO badge. */ }
 					<Slot name={ `settings.${ section.id }` } />
 				</div>
 			</div>

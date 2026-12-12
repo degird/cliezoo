@@ -13,7 +13,6 @@ use Cliezoo\Core\Actions\ActionError;
 use Cliezoo\Core\Data\Entity;
 use Cliezoo\Core\Data\ListQuery;
 use Cliezoo\Core\Data\ObjectRef;
-use Cliezoo\Core\Data\Ulid;
 use Cliezoo\Core\Logger;
 use Cliezoo\Core\Plugin;
 use Cliezoo\Infrastructure\Jobs\Jobs;
@@ -68,20 +67,32 @@ final class Uploads {
 	 */
 	private function placement( Actor $actor, array $in ): array {
 		$data = array( 'purpose' => (string) ( $in['purpose'] ?? 'file' ) );
+		// Staff add to a place they may change: leave to look at a folder,
+		// a project or a record shared with them 'to view' is not leave to
+		// put files in it for the client to see. A client's own way in is
+		// decided below, by what their portal lets them add to.
+		$may = $actor->is_staff() ? Policy::UPDATE : Policy::VIEW;
 		if ( ! empty( $in['folder'] ) && $this->plugin->entities()->has( 'folders' ) ) {
-			list( , $folder )   = ObjectRef::resolve( $this->plugin, $actor, 'folders', (string) $in['folder'] );
+			list( , $folder )   = ObjectRef::resolve( $this->plugin, $actor, 'folders', (string) $in['folder'], $may );
 			$data['folder_id']  = (int) $folder['id'];
 			$data['client_id']  = $folder['client_id'] ?? null;
 			$data['project_id'] = $folder['project_id'] ?? null;
 		}
 		if ( ! empty( $in['project'] ) && $this->plugin->entities()->has( 'projects' ) ) {
-			$data['project_id'] = (int) ObjectRef::resolve( $this->plugin, $actor, 'projects', (string) $in['project'] )[1]['id'];
+			$project            = ObjectRef::resolve( $this->plugin, $actor, 'projects', (string) $in['project'], $may )[1];
+			$data['project_id'] = (int) $project['id'];
+			// A file put at the top of a project's files is its client's, as
+			// a file in one of its folders is: with only the project, it was
+			// in nobody's portal.
+			if ( ! isset( $data['client_id'] ) && empty( $in['client'] ) && ! empty( $project['client_id'] ) ) {
+				$data['client_id'] = (int) $project['client_id'];
+			}
 		}
 		if ( ! empty( $in['client'] ) && $this->plugin->entities()->has( 'clients' ) ) {
 			$data['client_id'] = (int) ObjectRef::resolve( $this->plugin, $actor, 'clients', (string) $in['client'] )[1]['id'];
 		}
 		if ( ! empty( $in['object_type'] ) && ! empty( $in['object'] ) ) {
-			list( $entity, $row ) = ObjectRef::resolve( $this->plugin, $actor, (string) $in['object_type'], (string) $in['object'] );
+			list( $entity, $row ) = ObjectRef::resolve( $this->plugin, $actor, (string) $in['object_type'], (string) $in['object'], $may );
 			$data['object_type']  = $entity->name;
 			$data['object_id']    = (int) $row['id'];
 			if ( ! isset( $data['client_id'] ) && '' !== $entity->client_field ) {
@@ -155,12 +166,12 @@ final class Uploads {
 		$ext = FileValidator::check_name( $name );
 		// A Word, Excel, OpenDocument… file comes in one piece, so it can be
 		// checked whole in memory before any of it is written.
-		$document = FileValidator::is_document( $ext );
+		$document = FileValidator::is_whole( $ext );
 		if ( $document && $size > self::document_limit() ) {
 			throw ActionError::validation(
 				sprintf(
 					/* translators: %s: size limit in MB. */
-					__( 'Word, Excel, PowerPoint and similar documents can be up to %s MB. Make the file smaller or save it as a PDF.', 'cliezoo' ),
+					__( 'Word, Excel, PowerPoint, SVG and similar files can be up to %s MB. Make the file smaller or save it as a PDF.', 'cliezoo' ),
 					number_format_i18n( self::document_limit() / 1048576, 0 )
 				)
 			);
@@ -172,7 +183,7 @@ final class Uploads {
 			/* translators: %s: size limit in MB. */
 			throw ActionError::validation( sprintf( __( 'Where files are kept takes files up to %s MB.', 'cliezoo' ), number_format_i18n( $most / 1048576 ) ) );
 		}
-		$key  = gmdate( 'Y/m' ) . '/' . strtolower( Ulid::generate() );
+		$key  = LocalDriver::new_key();
 		$name = $this->unique_name( $name, $data );
 		// Straight to the storage only when the uploader can and the
 		// storage allows it; the file is still checked here on complete.
@@ -218,7 +229,7 @@ final class Uploads {
 	}
 
 	/**
-	 * Driver for a placement (an add-on can route uploads to external storage).
+	 * Driver for a placement (Pro can route per client/project to external storage).
 	 *
 	 * @param array<string, mixed> $data Placement.
 	 * @return StorageDriver
@@ -293,7 +304,7 @@ final class Uploads {
 	private function session( array $row ): array {
 		return array(
 			'key' => (string) $row['object_key'],
-			'tmp' => 'tmp/' . md5( (string) $row['object_key'] ),
+			'tmp' => LocalDriver::tmp_for( (string) $row['object_key'] ),
 		);
 	}
 
@@ -306,11 +317,11 @@ final class Uploads {
 	 */
 	public function rest_chunk( \WP_REST_Request $request ) {
 		try {
-			$actor = $this->plugin->actor();
-			$row   = $this->own_upload( $actor, (string) $request['uid'] );
+			$actor    = $this->plugin->actor();
+			$row      = $this->own_upload( $actor, (string) $request['uid'] );
 			$part     = (int) $request['part'];
 			$body     = (string) $request->get_body();
-			$document = FileValidator::is_document( (string) $row['extension'] );
+			$document = FileValidator::is_whole( (string) $row['extension'] );
 			$largest  = $document ? self::document_limit() : LocalDriver::CHUNK;
 			if ( $part < 0 || $part >= (int) $row['upload_parts'] || strlen( $body ) > $largest ) {
 				throw ActionError::validation( __( 'Invalid upload part.', 'cliezoo' ) );
@@ -321,20 +332,35 @@ final class Uploads {
 				throw ActionError::validation( __( 'Send the whole document in one piece.', 'cliezoo' ) );
 			}
 			$driver = $this->drivers()->get( (string) $row['storage_driver'] );
-			// Parts come in order (every app sends them so): the start says
-			// what the file is, and each part is read together with the end
-			// of the one before, so nothing hides across the boundary.
-			if ( $part > 0 && ! $this->has_part( $row, $driver, $part - 1 ) ) {
-				throw ActionError::validation( __( 'Send the parts of the file in order, starting with the first.', 'cliezoo' ) );
+			// The start of the file comes first, because it says what the file
+			// is (every app sends parts in order; a resumed upload sends the
+			// missing ones in any order).
+			if ( $part > 0 && ! $this->has_part( $row, $driver, 0 ) ) {
+				throw ActionError::validation( __( 'Send the first part of the file first.', 'cliezoo' ) );
 			}
 			try {
 				// Checked before it is written, never after.
+				// Read together with the parts on either side that are already
+				// here, so nothing hides across a boundary: each boundary is
+				// read when the second of its two parts arrives.
 				$before = ( $part > 0 && $driver instanceof LocalDriver ) ? $driver->part_tail( $this->session( $row ), $part - 1, 1024 ) : '';
 				FileValidator::check_chunk( $body, (string) $row['extension'], 0 === $part, $before );
-				if ( $document ) {
+				$after = $driver instanceof LocalDriver ? $driver->part_head( $this->session( $row ), $part + 1, 1024 ) : '';
+				if ( '' !== $after ) {
+					FileValidator::check_chunk( substr( $body, -1024 ) . $after, (string) $row['extension'], false );
+				}
+				if ( FileValidator::is_document( (string) $row['extension'] ) ) {
 					// The whole document, opened in memory: every name in it
 					// and every entry, decompressed. Only a clean one is written.
 					FileValidator::check_document( $body, (string) $row['extension'] );
+				}
+				if ( 'svg' === strtolower( (string) $row['extension'] ) ) {
+					// Sanitised here, so what is written has no script in it.
+					$clean = FileValidator::sanitize_svg( $body );
+					if ( null === $clean ) {
+						throw ActionError::validation( __( 'The SVG file could not be read safely.', 'cliezoo' ) );
+					}
+					$body = $clean;
 				}
 			} catch ( ActionError $refused ) {
 				$this->abandon( $row, $driver );
@@ -458,6 +484,15 @@ final class Uploads {
 		}
 		delete_transient( self::head_key( $row ) );
 		$path = (string) ( $result['path'] ?? $driver->local_path( (string) $row['object_key'] ) );
+		// The limits and the room left were checked against the size the
+		// upload said it was; one that arrives bigger is refused, or a
+		// declared byte could carry megabytes past both (G-0439).
+		clearstatcache( true, $path );
+		if ( is_file( $path ) && (int) filesize( $path ) > (int) $row['size'] ) {
+			$driver->delete( (string) $row['object_key'] );
+			$repo->update( (int) $row['id'], array( 'status' => 'failed' ) );
+			throw ActionError::validation( __( 'The file is bigger than the upload said it was. Please try again.', 'cliezoo' ) );
+		}
 		try {
 			$check = FileValidator::validate( $path, (string) $row['name'] );
 		} catch ( ActionError $error ) {
@@ -585,10 +620,16 @@ final class Uploads {
 	 * @param string               $kind  The kind of file.
 	 * @param array<string, mixed> $extra Columns the kind keeps.
 	 * @return array<string, mixed>
+	 * @throws ActionError When the address is not a web address.
 	 */
 	public function add_reference( Actor $actor, array $in, string $kind, array $extra = array() ): array {
 		$data = $this->placement( $actor, $in );
 		$url  = esc_url_raw( (string) $in['url'], array( 'http', 'https' ) );
+		// mailto: and ftp: pass as URIs and come out of the scheme check
+		// empty: a ready file with no address and no name.
+		if ( '' === $url ) {
+			throw ActionError::validation( __( 'A link starts with https:// or http://.', 'cliezoo' ), array( 'url' => __( 'Enter a web address.', 'cliezoo' ) ) );
+		}
 		$name = '' !== (string) ( $in['name'] ?? '' ) ? FileValidator::display_name( (string) $in['name'] ) : (string) wp_parse_url( $url, PHP_URL_HOST );
 		$row  = $this->plugin->service( 'files' )->repository()->insert(
 			$extra + $data + array(
@@ -614,8 +655,10 @@ final class Uploads {
 	 * @return array<string, mixed>
 	 */
 	public function store_generated( string $path, string $name, array $data ): array {
+		// Only a type Cliezoo keeps is stored, whoever asks.
+		FileValidator::check_name( $name );
 		$driver = $this->driver_for( $data );
-		$key    = gmdate( 'Y/m' ) . '/' . strtolower( Ulid::generate() );
+		$key    = LocalDriver::new_key();
 		$size   = $driver->put( $key, $path );
 		return $this->plugin->service( 'files' )->repository()->insert(
 			$data + array(
@@ -698,7 +741,7 @@ final class Uploads {
 		FileValidator::check_name( (string) $data['name'] );
 		$this->assert_room( (int) $row['size'] );
 		$driver = $this->drivers()->get( (string) $row['storage_driver'] );
-		$key    = gmdate( 'Y/m' ) . '/' . strtolower( Ulid::generate() );
+		$key    = LocalDriver::new_key();
 		try {
 			$driver->copy( (string) $row['object_key'], $key );
 		} catch ( \RuntimeException $e ) {
@@ -743,8 +786,15 @@ final class Uploads {
 			wp_mkdir_p( $dir );
 		}
 		LocalDriver::protect( $dir );
-		$name = (string) tempnam( $dir, 'cliezoo-' . $what . '-' );
-		return '' === $name ? $dir . '/cliezoo-' . $what . '-' . wp_generate_password( 8, false ) : $name;
+		// Named here, not by tempnam(): that falls back to the system's temp
+		// folder, outside WordPress, when this one cannot be written. The name
+		// is random, and the file is made only if it does not exist yet.
+		$name   = $dir . '/cliezoo-' . sanitize_key( $what ) . '-' . bin2hex( random_bytes( 16 ) );
+		$handle = fopen( LocalDriver::local( $name ), 'x' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Creates the empty temporary file in the private folder.
+		if ( false !== $handle ) {
+			fclose( $handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- See above.
+		}
+		return $name;
 	}
 
 	/**
@@ -777,7 +827,12 @@ final class Uploads {
 	 */
 	public function delete_keys( string $driver, array $keys, int $attempt ): void {
 		$storage = $this->drivers()->get( $driver );
-		$left    = array();
+		// Nor deletes from a bucket the real site still keeps those objects
+		// in: a file it restored after the copy was made, say.
+		if ( ! $storage instanceof LocalDriver && $this->plugin->get( Jobs::class )->safe_mode() ) {
+			return;
+		}
+		$left = array();
 		foreach ( $keys as $key ) {
 			try {
 				$storage->delete( (string) $key );
@@ -826,12 +881,32 @@ final class Uploads {
 	 */
 	public function cleanup_stale(): int {
 		global $wpdb;
-		$table = esc_sql( $this->plugin->entities()->get( 'files' )->table() );
-		$rows  = (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, object_key, storage_driver FROM {$table} WHERE status IN ('uploading','failed') AND created_at < %s LIMIT 50", gmdate( 'Y-m-d H:i:s', time() - DAY_IN_SECONDS ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table from code.
+		$table = $this->plugin->entities()->get( 'files' )->table();
+		$copy  = $this->plugin->get( Jobs::class )->safe_mode();
+		// In Safe mode only this disk's uploads are touched, so only they are
+		// asked for: skipping the others in the loop picked the same fifty
+		// every day and the local ones behind them were never cleared
+		// (G-0307).
+		$only = $copy ? $wpdb->prepare( ' AND storage_driver = %s', 'local' ) : '';
+		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, object_key, storage_driver FROM {$table} WHERE status IN ('uploading','failed') AND created_at < %s{$only} ORDER BY id LIMIT 50", gmdate( 'Y-m-d H:i:s', time() - DAY_IN_SECONDS ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table from code; the driver clause is prepared above.
+		$done = 0;
 		foreach ( $rows as $row ) {
 			$driver = $this->drivers()->get( (string) $row['storage_driver'] );
+			// A copy of the site in Safe mode touches no storage but its own
+			// disk: the real site may have finished that upload since.
+			if ( $copy && ! $driver instanceof LocalDriver ) {
+				continue;
+			}
 			if ( $driver instanceof LocalDriver || $driver instanceof StagedDriver ) {
 				$driver->cleanup( $this->session( $row ) );
+				// Uploads begun by an older version kept their parts under the
+				// plain hash of the key.
+				$driver->cleanup(
+					array(
+						'key' => (string) $row['object_key'],
+						'tmp' => 'tmp/' . md5( (string) $row['object_key'] ),
+					)
+				);
 			}
 			try {
 				$driver->delete( (string) $row['object_key'] );
@@ -841,8 +916,9 @@ final class Uploads {
 				unset( $e );
 			}
 			$this->plugin->service( 'files' )->repository()->delete( (int) $row['id'] );
+			++$done;
 		}
-		return count( $rows );
+		return $done;
 	}
 
 	/**
@@ -881,14 +957,14 @@ final class Uploads {
 	 */
 	public function usage(): array {
 		global $wpdb;
-		$table = esc_sql( $this->plugin->entities()->get( 'files' )->table() );
-		$rows  = (array) $wpdb->get_results( "SELECT storage_driver, COALESCE(SUM(size), 0) AS bytes FROM {$table} WHERE status = 'ready' GROUP BY storage_driver", ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table from code.
+		$table = $this->plugin->entities()->get( 'files' )->table();
+		$rows  = (array) $wpdb->get_results( "SELECT storage_driver, COALESCE(SUM(size), 0) AS bytes FROM {$table} WHERE status = 'ready' GROUP BY storage_driver", ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table from code.
 		$out   = array(
 			'total'   => 0,
 			// What the site was given, in bytes; 0 means nobody set a limit,
 			// and a meter with no limit behind it is decoration.
 			'quota'   => (int) $this->plugin->settings()->get( 'storage', 'quota_gb', 0 ) * 1073741824,
-			'files'   => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table} WHERE status = 'ready'" ), // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table from code.
+			'files'   => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table} WHERE status = 'ready'" ), // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table from code.
 			'drivers' => array(),
 		);
 		foreach ( $rows as $row ) {

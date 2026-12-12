@@ -2,7 +2,7 @@
  * The universal list (cliezoo.md §6.2): search, advanced filters, sort,
  * column picker, group by, saved personal views, bulk actions with undo,
  * inline edit, CSV export and infinite loading. Every module screen that
- * lists records uses it.
+ * lists records uses it (Free and Pro).
  */
 import {
 	Suspense,
@@ -22,6 +22,7 @@ import {
 	ArrowUp,
 	Columns3,
 	Download,
+	Upload,
 	Filter,
 	Group,
 	PencilLine,
@@ -37,6 +38,7 @@ import {
 	api,
 	formatNumber,
 	useList,
+	useQuery,
 	useQueryClient,
 } from '@cliezoo/data';
 import {
@@ -58,6 +60,7 @@ import {
 	AriaDialog,
 	cx,
 	toast,
+	ProBadgeSlot,
 } from '@cliezoo/ui';
 import { copyText } from '../copy';
 import { countConditions } from './FilterBuilder';
@@ -66,6 +69,11 @@ import { shortcutField } from './BulkEdit';
 // Opened rarely, so they arrive when they are opened rather than in the
 // chunk every screen shares.
 // Opened when somebody presses Import, and fetched then.
+const ImportDialog = lazy( () =>
+	import(
+		/* webpackChunkName: "list-tools" */ '../import/ImportDialog'
+	).then( ( m ) => ( { default: m.ImportDialog } ) )
+);
 const FilterBuilder = lazy( () =>
 	import( /* webpackChunkName: "list-tools" */ './FilterBuilder' ).then(
 		( m ) => ( { default: m.FilterBuilder } )
@@ -365,6 +373,27 @@ export default function EntityList( {
 	} | null >( null );
 	// One message to everybody who was ticked.
 	const [ sending, setSending ] = useState( false );
+	const [ importing, setImporting ] = useState( false );
+	// Which kinds of record a spreadsheet may fill is the server's answer,
+	// not a copy of the list kept here: a module switched off, or a record a
+	// spreadsheet should not make, has no Import button rather than one that
+	// fails when it is pressed.
+	const importable = useQuery< {
+		kinds?: Array< { id: string; label: string } >;
+	} >( {
+		queryKey: [ 'import', 'kinds' ],
+		staleTime: 5 * 60_000,
+		retry: false,
+		queryFn: async () =>
+			(
+				await api.get< {
+					kinds?: Array< { id: string; label: string } >;
+				} >( '/import/columns' )
+			).data,
+	} );
+	const canImport = ( importable.data?.kinds ?? [] ).some(
+		( one ) => one.id === entity
+	);
 	const [ subject, setSubject ] = useState( '' );
 	const [ letter, setLetter ] = useState( '' );
 	const [ search, setSearch ] = useState( searchInAddress( linked ) );
@@ -948,6 +977,12 @@ export default function EntityList( {
 	const exportCsv = async ( onlyPicked = false ) => {
 		const file = await exportRows( onlyPicked );
 		downloadCsv( file.name, file.header, file.rows );
+		// Written down where exports are, though the file was made here
+		// (E-0202). A note that fails does not take the file back.
+		api.post( '/exports/noted', {
+			entity,
+			rows: file.rows.length,
+		} ).catch( () => undefined );
 		// A file that quietly stopped at five thousand rows is worse than
 		// one that says it did.
 		if ( file.total > file.rows.length ) {
@@ -1194,6 +1229,16 @@ export default function EntityList( {
 				>
 					{ __( 'Export', 'cliezoo' ) }
 				</Button>
+				{ canImport && (
+					<Button
+						size="sm"
+						variant="ghost"
+						icon={ <Upload size={ 14 } aria-hidden="true" /> }
+						onPress={ () => setImporting( true ) }
+					>
+						{ __( 'Import', 'cliezoo' ) }
+					</Button>
+				) }
 				{ /* An add-on's tools for this list, given the kind of
 				     record and a way to filter it as the filter builder
 				     does. */ }
@@ -1202,13 +1247,18 @@ export default function EntityList( {
 					badge={ false }
 					props={ {
 						entity,
+						// What the list shows now, for a tool that acts on it.
+						filter,
 						applyFilter: ( f: FilterGroup ) => set( { filter: f } ),
 						exportRows,
 						picked: selected.size,
 					} }
 				/>
-				{ /* Wraps like the toolbar around it, so it never runs past a
-				     phone screen. */ }
+				{ /* Wraps like the toolbar around it. The PRO chips name
+				     whole features ("Export to Excel and PDF"), and a row of
+				     them that cannot wrap ran 180px past a phone screen —
+				     unclipped, so the browser zoomed the whole page out to
+				     fit it. */ }
 				<div className="ms-auto flex flex-wrap items-center justify-end gap-2">
 					{ typeof total === 'number' && (
 						<span className="text-sm text-muted" aria-live="polite">
@@ -1224,6 +1274,8 @@ export default function EntityList( {
 							) }
 						</span>
 					) }
+					<ProBadgeSlot id="list.views" variant="chip" />
+					<ProBadgeSlot id="list.toolbar" variant="chip" />
 					{ actions }
 				</div>
 			</div>
@@ -2022,6 +2074,16 @@ export default function EntityList( {
 				</div>
 			</Dialog>
 
+			{ importing && (
+				<Suspense fallback={ null }>
+					<ImportDialog
+						entity={ entity }
+						label={ m.plural_label }
+						onClose={ () => setImporting( false ) }
+						onDone={ () => list.refetch() }
+					/>
+				</Suspense>
+			) }
 		</div>
 	);
 }

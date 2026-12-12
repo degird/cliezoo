@@ -7,9 +7,9 @@
  * to make one. Like the notes and attachments panels, this is about
  * records in general rather than about any one module.
  */
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { __, _n, sprintf } from '@wordpress/i18n';
-import { BellRing, X } from 'lucide-react';
+import { BellRing, Pause, Pencil, Play, Send, X } from 'lucide-react';
 import {
 	api,
 	getBoot,
@@ -21,7 +21,9 @@ import {
 } from '@cliezoo/data';
 import {
 	Button,
+	ConfirmDialog,
 	ErrorState,
+	RowHint,
 	Select,
 	Skeleton,
 	TextField,
@@ -62,7 +64,37 @@ interface Occurrence {
 	personal: boolean;
 	due_at: string | null;
 	status: string;
+	sent_at?: string | null;
 	message?: string | null;
+}
+
+/**
+ * An ISO moment as a datetime-local value, in the browser's time.
+ *
+ * @param iso The moment, or null for now.
+ */
+function localValue( iso: string | null ): string {
+	const when = iso ? new Date( iso ) : new Date();
+	const pad = ( n: number ) => String( n ).padStart( 2, '0' );
+	return `${ when.getFullYear() }-${ pad( when.getMonth() + 1 ) }-${ pad(
+		when.getDate()
+	) }T${ pad( when.getHours() ) }:${ pad( when.getMinutes() ) }`;
+}
+
+/**
+ * "Tuesday 3 March at 09:00", or "Some time".
+ *
+ * @param iso The moment.
+ */
+function whenText( iso: string | null | undefined ): string {
+	return iso
+		? sprintf(
+				/* translators: 1: a date, 2: a time. */
+				__( '%1$s at %2$s', 'cliezoo' ),
+				formatDate( iso ),
+				formatTime( iso )
+			)
+		: __( 'Some time', 'cliezoo' );
 }
 
 /** Sixteen minutes past nine tomorrow is nobody's idea of a reminder. */
@@ -93,9 +125,57 @@ export function RemindersPanel( { type, uid }: { type: string; uid: string } ) {
 			).data.reminders,
 	} );
 
+	// Still to go (a paused one too, so it can be started again), and
+	// what already went (E-0410).
 	const waiting = ( mine.data ?? [] ).filter(
-		( one ) => 'pending' === one.status
+		( one ) => 'pending' === one.status || 'paused' === one.status
 	);
+	const sent = ( mine.data ?? [] ).filter( ( one ) => 'sent' === one.status );
+	const [ sending, setSending ] = useState< Occurrence | null >( null );
+	const [ changing, setChanging ] = useState< {
+		uid: string;
+		at: string;
+		message: string;
+	} | null >( null );
+
+	/**
+	 * Pause, start again, send now or call off one reminder.
+	 *
+	 * @param one  The reminder.
+	 * @param verb pause | resume | send | skip.
+	 * @param done What to say when it worked.
+	 */
+	const control = async ( one: Occurrence, verb: string, done: string ) => {
+		try {
+			await api.post( `/reminders/${ one.uid }/${ verb }` );
+			queries.invalidateQueries( { queryKey: [ 'reminders' ] } );
+			toast.success( done );
+		} catch ( error ) {
+			toast.error( ( error as ApiError ).message );
+		}
+	};
+
+	const saveChange = async () => {
+		if ( ! changing ) {
+			return;
+		}
+		const when = new Date( changing.at );
+		if ( Number.isNaN( when.getTime() ) ) {
+			toast.error( __( 'Choose a date and a time first.', 'cliezoo' ) );
+			return;
+		}
+		try {
+			await api.patch( `/reminders/${ changing.uid }`, {
+				at: when.toISOString(),
+				message: changing.message.trim(),
+			} );
+			setChanging( null );
+			queries.invalidateQueries( { queryKey: [ 'reminders' ] } );
+			toast.success( __( 'Reminder changed.', 'cliezoo' ) );
+		} catch ( error ) {
+			toast.error( ( error as ApiError ).message );
+		}
+	};
 
 	// Schedules saved in Settings → Reminders for this kind of record. A
 	// template made for invoices means nothing on a task, so only this
@@ -125,6 +205,7 @@ export function RemindersPanel( { type, uid }: { type: string; uid: string } ) {
 	} );
 	const schedules = scheduleNames( templates.data ?? [] );
 	const [ schedule, setSchedule ] = useState( '' );
+	const scheduleHintId = useId();
 	const [ applying, setApplying ] = useState( false );
 
 	const apply = async () => {
@@ -229,48 +310,158 @@ export function RemindersPanel( { type, uid }: { type: string; uid: string } ) {
 								className="shrink-0 text-subtle"
 							/>
 							<span className="min-w-0 flex-1 truncate text-fg">
-								{ one.due_at
-									? sprintf(
-											/* translators: 1: a date, 2: a time. */
-											__( '%1$s at %2$s', 'cliezoo' ),
-											formatDate( one.due_at ),
-											formatTime( one.due_at )
-										)
-									: __( 'Some time', 'cliezoo' ) }
+								{ whenText( one.due_at ) }
 								{ !! one.message && ` — ${ one.message }` }
+								{ 'paused' === one.status &&
+									` (${ __( 'paused', 'cliezoo' ) })` }
 							</span>
-							{ one.personal && (
+							<Button
+								size="sm"
+								variant="ghost"
+								aria-label={ __( 'Change it', 'cliezoo' ) }
+								onPress={ () =>
+									setChanging( {
+										uid: one.uid,
+										at: localValue( one.due_at ),
+										message: one.message ?? '',
+									} )
+								}
+							>
+								<Pencil size={ 13 } aria-hidden="true" />
+							</Button>
+							{ 'paused' === one.status ? (
 								<Button
 									size="sm"
 									variant="ghost"
 									aria-label={ __(
-										'Call it off',
+										'Start it again',
 										'cliezoo'
 									) }
-									onPress={ async () => {
-										try {
-											await api.post(
-												`/reminders/${ one.uid }/skip`
-											);
-											queries.invalidateQueries( {
-												queryKey: [ 'reminders' ],
-											} );
-											toast.success(
-												__( 'Called off.', 'cliezoo' )
-											);
-										} catch ( error ) {
-											toast.error(
-												( error as ApiError ).message
-											);
-										}
-									} }
+									onPress={ () =>
+										control(
+											one,
+											'resume',
+											__( 'Started again.', 'cliezoo' )
+										)
+									}
 								>
-									<X size={ 13 } aria-hidden="true" />
+									<Play size={ 13 } aria-hidden="true" />
+								</Button>
+							) : (
+								<Button
+									size="sm"
+									variant="ghost"
+									aria-label={ __( 'Pause it', 'cliezoo' ) }
+									onPress={ () =>
+										control(
+											one,
+											'pause',
+											__( 'Paused.', 'cliezoo' )
+										)
+									}
+								>
+									<Pause size={ 13 } aria-hidden="true" />
 								</Button>
 							) }
+							<Button
+								size="sm"
+								variant="ghost"
+								aria-label={ __( 'Send it now', 'cliezoo' ) }
+								onPress={ () => setSending( one ) }
+							>
+								<Send size={ 13 } aria-hidden="true" />
+							</Button>
+							<Button
+								size="sm"
+								variant="ghost"
+								aria-label={ __( 'Call it off', 'cliezoo' ) }
+								onPress={ () =>
+									control(
+										one,
+										'skip',
+										__( 'Called off.', 'cliezoo' )
+									)
+								}
+							>
+								<X size={ 13 } aria-hidden="true" />
+							</Button>
 						</li>
 					) ) }
 				</ul>
+			) }
+
+			<ConfirmDialog
+				isOpen={ !! sending }
+				onOpenChange={ ( open ) => ! open && setSending( null ) }
+				title={ __( 'Send this reminder now?', 'cliezoo' ) }
+				description={ __(
+					'It goes out now to everyone the reminder is set for, which can include the client. A sent reminder cannot be called back.',
+					'cliezoo'
+				) }
+				confirmLabel={ __( 'Send it now', 'cliezoo' ) }
+				onConfirm={ () => {
+					if ( sending ) {
+						control( sending, 'send', __( 'Sent.', 'cliezoo' ) );
+					}
+					setSending( null );
+				} }
+			/>
+
+			{ changing && (
+				<div className="flex flex-wrap items-end gap-2 rounded border border-line p-2">
+					<TextField
+						label={ __( 'Move it to', 'cliezoo' ) }
+						type="datetime-local"
+						className="min-w-52"
+						value={ changing.at }
+						onChange={ ( value ) =>
+							setChanging( { ...changing, at: value } )
+						}
+					/>
+					<TextField
+						label={ __( 'It says', 'cliezoo' ) }
+						className="min-w-48 flex-1"
+						maxLength={ 500 }
+						value={ changing.message }
+						onChange={ ( value ) =>
+							setChanging( { ...changing, message: value } )
+						}
+					/>
+					<Button size="sm" variant="primary" onPress={ saveChange }>
+						{ __( 'Save the change', 'cliezoo' ) }
+					</Button>
+					<Button
+						size="sm"
+						variant="ghost"
+						onPress={ () => setChanging( null ) }
+					>
+						{ __( 'Cancel', 'cliezoo' ) }
+					</Button>
+				</div>
+			) }
+
+			{ sent.length > 0 && (
+				<details className="text-sm">
+					<summary className="cursor-pointer text-muted">
+						{ sprintf(
+							/* translators: %d: how many reminders went. */
+							_n( '%d sent', '%d sent', sent.length, 'cliezoo' ),
+							sent.length
+						) }
+					</summary>
+					<ul className="mt-1 space-y-1">
+						{ sent.map( ( one ) => (
+							<li key={ one.uid } className="text-muted">
+								{ sprintf(
+									/* translators: %s: when it went. */
+									__( 'Sent %s', 'cliezoo' ),
+									whenText( one.sent_at ?? one.due_at )
+								) }
+								{ !! one.message && ` — ${ one.message }` }
+							</li>
+						) ) }
+					</ul>
+				</details>
 			) }
 
 			<div className="flex flex-wrap items-end gap-2">
@@ -297,10 +488,7 @@ export function RemindersPanel( { type, uid }: { type: string; uid: string } ) {
 				<div className="flex flex-wrap items-end gap-2 border-t border-line pt-2">
 					<Select
 						label={ __( 'Use a saved schedule', 'cliezoo' ) }
-						description={ __(
-							'Adds its reminders to this record only, for everyone they are meant for.',
-							'cliezoo'
-						) }
+						aria-describedby={ scheduleHintId }
 						placeholder={ __( 'Choose a schedule', 'cliezoo' ) }
 						className="min-w-52 flex-1"
 						items={ schedules.map( ( one ) => ( {
@@ -331,6 +519,14 @@ export function RemindersPanel( { type, uid }: { type: string; uid: string } ) {
 						{ __( 'Apply', 'cliezoo' ) }
 					</Button>
 				</div>
+			) }
+			{ schedules.length > 0 && (
+				<RowHint id={ scheduleHintId }>
+					{ __(
+						'Adds its reminders to this record only, for everyone they are meant for.',
+						'cliezoo'
+					) }
+				</RowHint>
 			) }
 		</section>
 	);

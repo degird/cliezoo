@@ -91,6 +91,9 @@ abstract class Action {
 	 * - destructive: deletes/sends/changes money or permissions (MCP destructiveHint, AI confirmation)
 	 * - idempotent: safe to repeat
 	 * - touches_money / client_visible: extra confirmation in AI and automations
+	 * - untrusted: the answer holds words a client wrote
+	 * - outbound: reading reaches an address it is given (an AI asks first)
+	 * - signed_in: makes or changes a way of signing in; never with a key or token
 	 * - mcp: null | 'read' | 'safe' | 'sensitive' (catalogue class, MCP plan §4)
 	 * - ability: register as a WordPress Ability
 	 * - rest: [method, route] or null when the action has no REST route of its own
@@ -104,7 +107,7 @@ abstract class Action {
 	/**
 	 * Metadata with defaults applied.
 	 *
-	 * @return array{readonly: bool, destructive: bool, idempotent: bool, touches_money: bool, client_visible: bool, mcp: ?string, ability: bool, rest: ?array<int, string>}
+	 * @return array{readonly: bool, destructive: bool, idempotent: bool, touches_money: bool, client_visible: bool, untrusted: bool, outbound: bool, signed_in: bool, mcp: ?string, ability: bool, rest: ?array<int, string>}
 	 */
 	final public function resolved_meta(): array {
 		return array_merge(
@@ -119,6 +122,13 @@ abstract class Action {
 				// instructions, and the telling belongs with the operation
 				// rather than in one hand-written payload.
 				'untrusted'      => false,
+				// Whether reading reaches out to an address or a domain it
+				// is given: an AI asks before it does, or words it read
+				// could send what it knows out in the address.
+				'outbound'       => false,
+				// Whether it makes or changes a way of signing in, so is
+				// refused to an API key or app token.
+				'signed_in'      => false,
 				'mcp'            => null,
 				'ability'        => true,
 				'rest'           => null,

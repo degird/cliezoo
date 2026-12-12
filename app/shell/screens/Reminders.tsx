@@ -170,7 +170,10 @@ export default function Reminders() {
 											/>
 										) }
 									</span>
-									<span className="min-w-0 flex-1">
+									{ /* At least 12rem before the row wraps, so on a phone the
+									when and the controls drop below the name instead of
+									squeezing it down to a letter. */ }
+									<span className="min-w-0 flex-1 basis-48">
 										<span className="block truncate text-sm font-medium text-fg">
 											{ item.record?.label ??
 												__(
@@ -199,86 +202,92 @@ export default function Reminders() {
 									<Badge tone={ badge.tone }>
 										{ badge.label }
 									</Badge>
-									<IconButton
-										size="sm"
-										label={
-											paused
-												? __( 'Resume', 'cliezoo' )
-												: __( 'Pause', 'cliezoo' )
-										}
-										icon={
-											paused ? (
-												<Play
-													size={ 14 }
-													aria-hidden="true"
-												/>
-											) : (
-												<Pause
-													size={ 14 }
-													aria-hidden="true"
-												/>
-											)
-										}
-										onPress={ () =>
-											control(
-												item.uid,
-												paused ? 'resume' : 'pause',
+									{ /* The row's controls wrap together, never one alone. */ }
+									<span className="flex items-center gap-3">
+										<IconButton
+											size="sm"
+											label={
 												paused
-													? __(
-															'Reminder resumed.',
+													? __( 'Resume', 'cliezoo' )
+													: __( 'Pause', 'cliezoo' )
+											}
+											icon={
+												paused ? (
+													<Play
+														size={ 14 }
+														aria-hidden="true"
+													/>
+												) : (
+													<Pause
+														size={ 14 }
+														aria-hidden="true"
+													/>
+												)
+											}
+											onPress={ () =>
+												control(
+													item.uid,
+													paused ? 'resume' : 'pause',
+													paused
+														? __(
+																'Reminder resumed.',
+																'cliezoo'
+															)
+														: __(
+																'Reminder paused.',
+																'cliezoo'
+															)
+												)
+											}
+										/>
+										<IconButton
+											size="sm"
+											label={ __(
+												'Send now',
+												'cliezoo'
+											) }
+											icon={
+												<Forward
+													size={ 14 }
+													aria-hidden="true"
+												/>
+											}
+											onPress={ () =>
+												setAsking( {
+													uid: item.uid,
+													verb: 'send',
+													what:
+														item.record?.label ??
+														__(
+															'this reminder',
 															'cliezoo'
-														)
-													: __(
-															'Reminder paused.',
+														),
+												} )
+											}
+										/>
+										<IconButton
+											size="sm"
+											label={ __( 'Skip', 'cliezoo' ) }
+											icon={
+												<SkipForward
+													size={ 14 }
+													aria-hidden="true"
+												/>
+											}
+											onPress={ () =>
+												setAsking( {
+													uid: item.uid,
+													verb: 'skip',
+													what:
+														item.record?.label ??
+														__(
+															'this reminder',
 															'cliezoo'
-														)
-											)
-										}
-									/>
-									<IconButton
-										size="sm"
-										label={ __( 'Send now', 'cliezoo' ) }
-										icon={
-											<Forward
-												size={ 14 }
-												aria-hidden="true"
-											/>
-										}
-										onPress={ () =>
-											setAsking( {
-												uid: item.uid,
-												verb: 'send',
-												what:
-													item.record?.label ??
-													__(
-														'this reminder',
-														'cliezoo'
-													),
-											} )
-										}
-									/>
-									<IconButton
-										size="sm"
-										label={ __( 'Skip', 'cliezoo' ) }
-										icon={
-											<SkipForward
-												size={ 14 }
-												aria-hidden="true"
-											/>
-										}
-										onPress={ () =>
-											setAsking( {
-												uid: item.uid,
-												verb: 'skip',
-												what:
-													item.record?.label ??
-													__(
-														'this reminder',
-														'cliezoo'
-													),
-											} )
-										}
-									/>
+														),
+												} )
+											}
+										/>
+									</span>
 								</li>
 							);
 						} ) }

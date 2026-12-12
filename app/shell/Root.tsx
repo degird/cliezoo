@@ -10,12 +10,7 @@ import {
 	useRouterState,
 } from '@tanstack/react-router';
 import { __, sprintf } from '@wordpress/i18n';
-import {
-	getBoot,
-	onTwoFactorRequired,
-	onUnauthorized,
-	watchChanges,
-} from '@cliezoo/data';
+import { getBoot, onTwoFactorRequired, onUnauthorized } from '@cliezoo/data';
 import { Toaster, toast } from '@cliezoo/ui';
 import { SessionDialog } from '../packages/app/session/SessionDialog';
 
@@ -64,8 +59,8 @@ export function Root() {
 		[]
 	);
 
-	// One poll for the whole app: it refreshes the record types that changed.
-	useEffect( () => ( getBoot().user ? watchChanges() : undefined ), [] );
+	// What changed is asked once for the whole app, by the shell's
+	// useSync(); a second poll here asked the same thing every 25 seconds.
 
 	// First run: an administrator who has not been through setup starts there.
 	useEffect( () => {

@@ -29,7 +29,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  *
  * Free registers: text, longtext, number (plain, thousands, percentage),
  * currency, list and multilist (with per-choice colours), date, datetime,
- * checkbox, url, email, phone, rating, person, file. Add-ons may add relation,
+ * checkbox, url, email, phone, rating, person, file. Pro adds relation,
  * formula, rollup and auto-number through `cliezoo_register_field_types`.
  */
 final class FieldTypeRegistry {
@@ -273,7 +273,10 @@ final class FieldTypeRegistry {
 				'label'     => __( 'Date', 'cliezoo' ),
 				'column'    => 'date',
 				'normalize' => static function ( $v ) use ( $invalid ) {
-					if ( 1 !== preg_match( '/^\d{4}-\d{2}-\d{2}$/', (string) $v ) ) {
+					// A day that is on the calendar: the shape alone let
+					// 2026-02-30 through (E-0121).
+					$parts = explode( '-', (string) $v );
+					if ( 1 !== preg_match( '/^\d{4}-\d{2}-\d{2}$/', (string) $v ) || ! checkdate( (int) $parts[1], (int) $parts[2], (int) $parts[0] ) ) {
 						throw $invalid( __( 'Please enter a valid date.', 'cliezoo' ) );
 					}
 					return (string) $v . ' 00:00:00';
@@ -301,8 +304,12 @@ final class FieldTypeRegistry {
 			array(
 				'label'     => __( 'Checkbox', 'cliezoo' ),
 				'column'    => 'number',
-				'normalize' => static fn( $v ) => $v ? 1 : 0,
-				'present'   => static fn( array $s ) => (bool) $s['number'],
+				// "false", "0" and "no" are not ticked: any string that was not
+				// empty counted as yes, "false" included (E-0121).
+				'normalize' => static fn( $v ) => is_string( $v ) ? ( in_array( strtolower( trim( $v ) ), array( '', '0', 'false', 'no', 'off' ), true ) ? 0 : 1 ) : ( $v ? 1 : 0 ),
+				// Read back as "0.000000", which is a string and so true: an
+				// unticked box always read as ticked.
+				'present'   => static fn( array $s ) => 0.0 !== (float) $s['number'],
 			)
 		);
 		$this->add(
@@ -354,7 +361,11 @@ final class FieldTypeRegistry {
 				'column'    => 'number',
 				'normalize' => static function ( $v, array $def ) use ( $invalid ) {
 					$max = (int) ( $def['options']['max'] ?? 5 );
-					$v   = (int) $v;
+					// A whole number of stars: "great" was kept as 0 (E-0122).
+					if ( ! is_int( $v ) && ! ( is_string( $v ) && 1 === preg_match( '/^\s*\d+\s*$/', $v ) ) && ! ( is_float( $v ) && floor( $v ) === $v ) ) {
+						throw $invalid( __( 'A rating is a whole number of stars.', 'cliezoo' ) );
+					}
+					$v = (int) $v;
 					if ( $v < 0 || $v > $max ) {
 						throw $invalid( __( 'The rating is out of range.', 'cliezoo' ) );
 					}

@@ -3,7 +3,8 @@
  */
 import { Suspense, useSyncExternalStore, type ReactNode } from 'react';
 import { useSession } from '@cliezoo/data';
-import { registry } from './registry';
+import { ProBadgeSlot } from '@cliezoo/ui';
+import { registry, type SlotFill } from './registry';
 
 /**
  * Re-renders when registrations change.
@@ -17,22 +18,27 @@ export function useRegistry(): number {
 }
 
 /**
- * Renders every fill of a slot. When nothing fills it, the fallback is shown.
+ * Renders every fill of a slot. When nothing fills it, the PRO badge for the
+ * same slot id (if any) is shown instead, then the fallback.
  * @param root0
  * @param root0.name
  * @param root0.props
  * @param root0.fallback
+ * @param root0.badge
+ * @param root0.variant
  */
 export function Slot< P extends Record< string, unknown > >( {
 	name,
 	props,
 	fallback,
+	badge = true,
+	variant,
 }: {
 	name: string;
 	props?: P;
 	fallback?: ReactNode;
 	badge?: boolean;
-	/** How the slot is laid out: a row in a menu, a chip in a toolbar. */
+	/** How the PRO badge looks here: a row in a menu, a chip in a toolbar. */
 	variant?: 'row' | 'chip';
 } ) {
 	useRegistry();
@@ -41,7 +47,12 @@ export function Slot< P extends Record< string, unknown > >( {
 		( fill ) => ! fill.module || modules.includes( fill.module )
 	);
 	if ( ! fills.length ) {
-		return <>{ fallback }</>;
+		return (
+			<>
+				{ badge && <ProBadgeSlot id={ name } variant={ variant } /> }
+				{ fallback }
+			</>
+		);
 	}
 	// Each fill waits on its own. A fill fetched when the slot is first
 	// drawn suspends while its chunk arrives, and without a boundary of
@@ -68,6 +79,20 @@ export function useSlotHasFills( name: string ): boolean {
 	useRegistry();
 	const modules = useSession( ( s ) => s.boot.modules );
 	return ( registry.slots.get( name ) ?? [] ).some(
+		( fill ) => ! fill.module || modules.includes( fill.module )
+	);
+}
+
+/**
+ * A slot's fills, without those of a module that is off: for a place that
+ * shows fills by name (a menu's items) and draws the one chosen itself.
+ *
+ * @param name Slot name.
+ */
+export function useSlotFills( name: string ): SlotFill[] {
+	useRegistry();
+	const modules = useSession( ( s ) => s.boot.modules );
+	return ( registry.slots.get( name ) ?? [] ).filter(
 		( fill ) => ! fill.module || modules.includes( fill.module )
 	);
 }

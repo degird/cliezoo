@@ -83,7 +83,20 @@ export function Library( { client }: { client?: string } = {} ) {
 	const [ kind, setKind ] = useState( '' );
 	const [ typed, setTyped ] = useState( '' );
 	const [ search, setSearch ] = useState( '' );
-	const [ mine, setMine ] = useState( false );
+	// Who added it: anybody on the team by name, not only "me" (C-0309).
+	const [ mine, setMine ] = useState( '' );
+	const people = useQuery( {
+		queryKey: [ 'members', 'list', { picker: true } ],
+		staleTime: 60_000,
+		enabled: ! user?.client,
+		queryFn: async () =>
+			(
+				await api.get< Array< { uid: string; name: string } > >(
+					'/members',
+					{ limit: 200 }
+				)
+			).data,
+	} );
 	const [ created, setCreated ] = useState( '' );
 	const [ visibility, setVisibility ] = useState( '' );
 	const narrowed =
@@ -92,7 +105,7 @@ export function Library( { client }: { client?: string } = {} ) {
 		setTyped( '' );
 		setSearch( '' );
 		setKind( '' );
-		setMine( false );
+		setMine( '' );
 		setCreated( '' );
 		setVisibility( '' );
 	};
@@ -127,7 +140,7 @@ export function Library( { client }: { client?: string } = {} ) {
 			view,
 			kind: kind || undefined,
 			q: search || undefined,
-			author: mine && me ? me : undefined,
+			author: ( 'me' === mine ? me : mine ) || undefined,
 			created: created || undefined,
 			visibility: visibility || undefined,
 			client,
@@ -303,10 +316,16 @@ export function Library( { client }: { client?: string } = {} ) {
 					items={ [
 						{ id: 'anyone', label: __( 'Anyone', 'cliezoo' ) },
 						{ id: 'me', label: __( 'Me', 'cliezoo' ) },
+						...( people.data ?? [] )
+							.filter( ( one ) => one.uid !== me )
+							.map( ( one ) => ( {
+								id: one.uid,
+								label: one.name,
+							} ) ),
 					] }
-					selectedKey={ mine ? 'me' : 'anyone' }
+					selectedKey={ mine || 'anyone' }
 					onSelectionChange={ ( chosen: unknown ) =>
-						setMine( 'me' === chosen )
+						setMine( 'anyone' === chosen ? '' : String( chosen ) )
 					}
 				/>
 				<Select
@@ -443,7 +462,7 @@ export function Library( { client }: { client?: string } = {} ) {
 			{ !! rows.length && (
 				<div className="overflow-x-auto rounded-lg border border-line bg-raised">
 					<table className="w-full text-sm">
-						<thead className="border-b border-line text-start text-xs text-muted">
+						<thead className="whitespace-nowrap border-b border-line text-start text-xs text-muted">
 							<tr>
 								{ 'everything' !== view && (
 									<th className="w-10 px-3 py-2">
@@ -548,7 +567,7 @@ export function Library( { client }: { client?: string } = {} ) {
 												{ row.kind }
 											</Badge>
 										</td>
-										<td className="px-3 py-2 text-muted">
+										<td className="whitespace-nowrap px-3 py-2 text-muted">
 											{ row.visibility
 												? ( VISIBILITY()[
 														row.visibility
@@ -563,7 +582,7 @@ export function Library( { client }: { client?: string } = {} ) {
 												.filter( Boolean )
 												.join( ' · ' ) || '—' }
 										</td>
-										<td className="px-3 py-2 text-muted">
+										<td className="whitespace-nowrap px-3 py-2 text-muted">
 											{ row.author?.label ?? '—' }
 										</td>
 										<td

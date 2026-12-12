@@ -21,6 +21,7 @@ import {
 	api,
 	formatRelative,
 	getBoot,
+	linkOf,
 	useList,
 	useQuery,
 	useQueryClient,
@@ -78,15 +79,27 @@ function until( choice: string ): string {
 }
 
 const TABS = ( client: boolean ): Array< [ string, string ] > =>
+	TABS_ALL( client ).filter(
+		( [ id ] ) =>
+			'requests' !== id ||
+			( getBoot().modules ?? [] ).includes( 'requests' )
+	);
+
+const TABS_ALL = ( client: boolean ): Array< [ string, string ] > =>
 	client
 		? [
 				[ 'all', __( 'All', 'cliezoo' ) ],
+				[ 'chats', __( 'Messages', 'cliezoo' ) ],
 				[ 'updates', __( 'Updates', 'cliezoo' ) ],
 			]
 		: [
 				[ 'all', __( 'All', 'cliezoo' ) ],
 				[ 'mentions', __( 'Mentions', 'cliezoo' ) ],
+				[ 'chats', __( 'Conversations', 'cliezoo' ) ],
+				[ 'tasks', __( 'Tasks', 'cliezoo' ) ],
 				[ 'files', __( 'Files', 'cliezoo' ) ],
+				[ 'requests', __( 'Requests', 'cliezoo' ) ],
+				[ 'approvals', __( 'Approvals', 'cliezoo' ) ],
 				[ 'updates', __( 'Updates', 'cliezoo' ) ],
 			];
 
@@ -254,10 +267,13 @@ export default function Inbox() {
 										{ items.map( ( item ) => (
 											<li
 												key={ item.uid }
+												/* The same hover as a conversation in a list;
+												   an unread row keeps its tint, only deeper. */
 												className={ cx(
 													'group flex items-start gap-3 px-4 py-3',
-													! item.read &&
-														'bg-accent-subtle/40'
+													item.read
+														? 'hover:bg-sunken'
+														: 'bg-accent-subtle/40 hover:bg-accent-subtle'
 												) }
 											>
 												<Avatar
@@ -280,9 +296,11 @@ export default function Inbox() {
 															} );
 														}
 														if ( item.path ) {
-															navigate( {
-																to: item.path,
-															} );
+															navigate(
+																linkOf(
+																	item.path
+																) as never
+															);
 														}
 													} }
 												>

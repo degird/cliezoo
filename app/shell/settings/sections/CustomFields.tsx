@@ -2,7 +2,7 @@
  * Settings → Data model: custom fields per record type (no limit on how
  * many), with options, defaults, help text and client visibility.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { __, sprintf } from '@wordpress/i18n';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import {
@@ -25,8 +25,29 @@ import {
 	Switch,
 	TextField,
 	toast,
+	useListFocus,
 } from '@cliezoo/ui';
 import { FieldInput } from '../../../packages/app/form/FieldInput';
+import { Slot } from '../../../packages/app/slot';
+
+/** Free's own types; an add-on's type keeps the options its editor set. */
+const FREE_TYPES = [
+	'text',
+	'longtext',
+	'number',
+	'currency',
+	'list',
+	'multilist',
+	'date',
+	'datetime',
+	'checkbox',
+	'url',
+	'email',
+	'phone',
+	'rating',
+	'person',
+	'file',
+];
 
 interface EntityInfo {
 	name: string;
@@ -55,6 +76,8 @@ interface FieldOptions {
 	currency?: string;
 	/** Rating: the most stars. */
 	max?: number;
+	/** An add-on type's own options (Cliezoo Pro's formula, rollup…). */
+	[ key: string ]: unknown;
 }
 
 interface CustomField {
@@ -120,7 +143,7 @@ export function optionsFor(
 		case 'rating':
 			return { max: o.max ?? 5 };
 	}
-	return null;
+	return FREE_TYPES.includes( type ) ? null : o;
 }
 
 /** The currencies this browser can name, the workspace's first. */
@@ -146,6 +169,8 @@ export default function CustomFields() {
 	const [ errors, setErrors ] = useState< Record< string, string > >( {} );
 	const [ removing, setRemoving ] = useState< CustomField | null >( null );
 	const [ busy, setBusy ] = useState( false );
+	const list = useListFocus< HTMLUListElement >();
+	const adding = useRef< HTMLButtonElement >( null );
 
 	const entities = useQuery( {
 		queryKey: [ 'meta', 'entities', { custom_fields: true } ],
@@ -240,9 +265,9 @@ export default function CustomFields() {
 	};
 
 	const move = async ( field: CustomField, delta: number ) => {
-		const list = [ ...( fields.data ?? [] ) ];
-		const index = list.findIndex( ( f ) => f.uid === field.uid );
-		const target = list[ index + delta ];
+		const all = [ ...( fields.data ?? [] ) ];
+		const index = all.findIndex( ( f ) => f.uid === field.uid );
+		const target = all[ index + delta ];
 		if ( ! target ) {
 			return;
 		}
@@ -254,6 +279,14 @@ export default function CustomFields() {
 				position: field.position,
 			} ),
 		] );
+		// Said, and the same button found again, once the new order is in.
+		await fields.refetch();
+		list.moved(
+			index + delta,
+			delta < 0 ? 'up' : 'down',
+			field.label,
+			all.length
+		);
 		refresh();
 	};
 
@@ -261,6 +294,15 @@ export default function CustomFields() {
 		setBusy( true );
 		try {
 			await api.delete( `/custom_fields/${ field.uid }` );
+			const all = fields.data ?? [];
+			const at = all.findIndex( ( f ) => f.uid === field.uid );
+			// On the next field once the list is fetched again; none left: on adding one.
+			list.removed(
+				at < all.length - 1 ? at : at - 1,
+				field.label,
+				() => adding.current,
+				all.length - 1
+			);
 			setRemoving( null );
 			refresh();
 			toast.success(
@@ -315,6 +357,7 @@ export default function CustomFields() {
 					onSelectionChange={ ( key ) => setEntity( String( key ) ) }
 				/>
 				<Button
+					ref={ adding }
 					className="ms-auto"
 					variant="primary"
 					icon={ <Plus size={ 14 } aria-hidden="true" /> }
@@ -339,11 +382,19 @@ export default function CustomFields() {
 					) }
 				</EmptyState>
 			) }
-			{ !! fields.data?.length && (
-				<ul className="divide-y divide-line rounded-lg border border-line bg-raised">
+			{ fields.data && (
+				<ul
+					ref={ list.ref }
+					className={
+						fields.data.length
+							? 'divide-y divide-line rounded-lg border border-line bg-raised'
+							: 'hidden'
+					}
+				>
 					{ fields.data.map( ( field, index ) => (
 						<li
 							key={ field.uid }
+							data-row={ index }
 							className="flex flex-wrap items-center gap-3 px-4 py-3"
 						>
 							<div className="min-w-0 flex-1">
@@ -366,8 +417,13 @@ export default function CustomFields() {
 							</div>
 							<IconButton
 								size="sm"
-								label={ __( 'Move up', 'cliezoo' ) }
+								label={ sprintf(
+									/* translators: %s: field label. */
+									__( 'Move %s up', 'cliezoo' ),
+									field.label
+								) }
 								tooltip={ false }
+								data-focus="up"
 								icon={
 									<ArrowUp size={ 14 } aria-hidden="true" />
 								}
@@ -376,8 +432,13 @@ export default function CustomFields() {
 							/>
 							<IconButton
 								size="sm"
-								label={ __( 'Move down', 'cliezoo' ) }
+								label={ sprintf(
+									/* translators: %s: field label. */
+									__( 'Move %s down', 'cliezoo' ),
+									field.label
+								) }
 								tooltip={ false }
+								data-focus="down"
 								icon={
 									<ArrowDown size={ 14 } aria-hidden="true" />
 								}
@@ -388,13 +449,22 @@ export default function CustomFields() {
 							/>
 							<Button
 								size="sm"
+								aria-label={ sprintf(
+									/* translators: %s: field label. */
+									__( 'Edit %s', 'cliezoo' ),
+									field.label
+								) }
 								onPress={ () => setEditing( field ) }
 							>
 								{ __( 'Edit', 'cliezoo' ) }
 							</Button>
 							<IconButton
 								size="sm"
-								label={ __( 'Remove field', 'cliezoo' ) }
+								label={ sprintf(
+									/* translators: %s: field label. */
+									__( 'Remove %s', 'cliezoo' ),
+									field.label
+								) }
 								icon={
 									<Trash2 size={ 14 } aria-hidden="true" />
 								}
@@ -404,6 +474,7 @@ export default function CustomFields() {
 					) ) }
 				</ul>
 			) }
+			{ list.status }
 
 			<Dialog
 				isOpen={ !! removing }
@@ -611,6 +682,19 @@ export default function CustomFields() {
 									{ __( 'Add choice', 'cliezoo' ) }
 								</Button>
 							</fieldset>
+						) }
+						{ ! FREE_TYPES.includes( editing.type ?? 'text' ) && (
+							<Slot
+								name="custom-field.options"
+								badge={ false }
+								props={ {
+									entity,
+									type: editing.type,
+									options: editing.options ?? {},
+									setOptions: ( options: FieldOptions ) =>
+										setEditing( { ...editing, options } ),
+								} }
+							/>
 						) }
 						{ 'number' === editing.type && (
 							<div className="grid gap-4 sm:grid-cols-2">

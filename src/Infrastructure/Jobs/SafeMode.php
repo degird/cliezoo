@@ -39,6 +39,8 @@ final class SafeMode {
 	 */
 	public function hooks(): void {
 		add_action( 'admin_init', array( $this, 'check' ) );
+		// The app and the pay page work through the REST API alone (G-0293).
+		add_action( 'rest_api_init', array( $this, 'check' ) );
 		add_action( 'cliezoo_every_day', array( $this, 'check' ) );
 	}
 

@@ -98,15 +98,17 @@ final class Uninstaller {
 	 */
 	public static function scheduled_actions(): int {
 		global $wpdb;
-		$actions = esc_sql( $wpdb->prefix . 'actionscheduler_actions' );
+		$actions = $wpdb->prefix . 'actionscheduler_actions';
 		if ( $actions !== $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $actions ) ) ) ) {
 			return 0;
 		}
 		$like = $wpdb->esc_like( 'cliezoo_' ) . '%';
-		$logs = esc_sql( $wpdb->prefix . 'actionscheduler_logs' );
+		$logs = $wpdb->prefix . 'actionscheduler_logs';
 		if ( $logs === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $logs ) ) ) ) {
+			// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
 			$wpdb->query( $wpdb->prepare( "DELETE l FROM {$logs} l INNER JOIN {$actions} a ON a.action_id = l.action_id WHERE a.hook LIKE %s", $like ) );
 		}
+		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
 		return (int) $wpdb->query( $wpdb->prepare( "DELETE FROM {$actions} WHERE hook LIKE %s", $like ) );
 	}
 

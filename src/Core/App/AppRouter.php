@@ -70,6 +70,32 @@ final class AppRouter {
 	}
 
 	/**
+	 * Asks for the rewrite rules to be rebuilt on the next request.
+	 *
+	 * Kept in the routes option, which every request reads already, rather
+	 * than in a transient: one that is not there is a query on every
+	 * request of a site without an object cache.
+	 *
+	 * @return void
+	 */
+	public static function ask_for_flush(): void {
+		$routes          = get_option( self::OPTION, array() );
+		$routes          = is_array( $routes ) ? $routes : array();
+		$routes['flush'] = 1;
+		update_option( self::OPTION, $routes, true );
+	}
+
+	/**
+	 * Whether the rewrite rules were asked to be rebuilt.
+	 *
+	 * @return bool
+	 */
+	public static function flush_asked(): bool {
+		$routes = get_option( self::OPTION, array() );
+		return is_array( $routes ) && ! empty( $routes['flush'] );
+	}
+
+	/**
 	 * Whether pretty permalinks are on.
 	 *
 	 * @return bool
@@ -128,6 +154,10 @@ final class AppRouter {
 		add_filter( 'cliezoo_public_url', static fn(): string => self::public_url() );
 		add_filter( 'redirect_canonical', array( $this, 'no_canonical_redirect' ) );
 		add_action( 'init', array( $this, 'maybe_flush' ), 99 );
+		// A page made later never takes the app's or the public links'
+		// address: WordPress gives it a free slug, as for its own reserved ones.
+		add_filter( 'wp_unique_post_slug', array( self::class, 'keep_bases_free' ), 10, 6 );
+		add_action( 'admin_notices', array( self::class, 'moved_notice' ) );
 	}
 
 	/**
@@ -149,13 +179,18 @@ final class AppRouter {
 	 * @return void
 	 */
 	public function maybe_flush(): void {
-		$flush = (bool) get_transient( 'cliezoo_flush_rewrites' );
+		$asked = self::flush_asked();
+		$flush = $asked;
 		if ( ! $flush && self::pretty() ) {
 			$rules = get_option( 'rewrite_rules' );
 			$flush = is_array( $rules ) && ! isset( $rules[ '^' . preg_quote( self::bases()['app'], '/' ) . '(?:/(.*))?/?$' ] );
 		}
 		if ( $flush ) {
-			delete_transient( 'cliezoo_flush_rewrites' );
+			if ( $asked ) {
+				$routes = (array) get_option( self::OPTION, array() );
+				unset( $routes['flush'] );
+				update_option( self::OPTION, $routes, true );
+			}
 			flush_rewrite_rules( false );
 		}
 	}
@@ -290,7 +325,11 @@ final class AppRouter {
 		}
 		global $wp_rewrite;
 		$bases = self::bases();
-		foreach ( (array) $wp_rewrite->wp_rewrite_rules() as $pattern => $query ) {
+		// Early in a request (activation from a script, a new site on a
+		// network) WordPress may not have made its rewrite object yet: the
+		// saved rules say the same.
+		$rules = $wp_rewrite instanceof \WP_Rewrite ? $wp_rewrite->wp_rewrite_rules() : get_option( 'rewrite_rules' );
+		foreach ( is_array( $rules ) ? $rules : array() as $pattern => $query ) {
 			if ( str_contains( (string) $query, 'cliezoo_' ) || str_starts_with( (string) $pattern, '^' . preg_quote( $bases[ $kind ], '/' ) ) ) {
 				continue;
 			}
@@ -303,6 +342,128 @@ final class AppRouter {
 			}
 		}
 		return $problems;
+	}
+
+	/**
+	 * Addresses tried, in order, when the one in use is taken.
+	 */
+	private const FALLBACKS = array(
+		'app'    => array( 'dash', 'cliezoo', 'cliezoo-app', 'cliezoo-portal', 'cliezoo-workspace' ),
+		'public' => array( 'cz', 'cliezoo-link', 'cliezoo-share', 'cliezoo-public', 'cz-link' ),
+	);
+
+	/**
+	 * Option holding the addresses activation had to move, until an
+	 * administrator has been told.
+	 */
+	public const MOVED_OPTION = 'cliezoo_routes_moved';
+
+	/**
+	 * Makes sure the app and public addresses take nothing that already
+	 * exists, before any rewrite rule for them is added (activation).
+	 *
+	 * The rules are added ahead of WordPress's own ('top'), so an address
+	 * a page, a post, a term or another plugin already answers would hide
+	 * it. Each address in use is checked with conflicts(); one that is
+	 * taken moves to the first free fallback, and an administrator is told
+	 * which. An address that is free stays as it is.
+	 *
+	 * @return array<string, array{from: string, to: string}> What moved.
+	 */
+	public static function claim_bases(): array {
+		$moved = array();
+		foreach ( self::FALLBACKS as $kind => $candidates ) {
+			$current = self::bases()[ $kind ];
+			if ( array() === self::conflicts( $current, $kind ) ) {
+				continue;
+			}
+			$free = '';
+			foreach ( $candidates as $candidate ) {
+				if ( $candidate !== $current && array() === self::conflicts( $candidate, $kind ) ) {
+					$free = $candidate;
+					break;
+				}
+			}
+			for ( $i = 2; '' === $free && $i < 50; $i++ ) {
+				$candidate = $candidates[1] . '-' . $i;
+				if ( array() === self::conflicts( $candidate, $kind ) ) {
+					$free = $candidate;
+				}
+			}
+			if ( '' === $free ) {
+				continue;
+			}
+			$routes          = get_option( self::OPTION, array() );
+			$routes          = is_array( $routes ) ? $routes : array();
+			$routes[ $kind ] = $free;
+			update_option( self::OPTION, $routes, true );
+			$moved[ $kind ] = array(
+				'from' => $current,
+				'to'   => $free,
+			);
+		}
+		if ( $moved ) {
+			update_option( self::MOVED_OPTION, $moved, false );
+			self::ask_for_flush();
+		}
+		return $moved;
+	}
+
+	/**
+	 * `wp_unique_post_slug`: a top-level page or post never gets the app's
+	 * or the public links' address as its slug, which would make it
+	 * unreachable.
+	 *
+	 * @param string $slug          The slug WordPress chose.
+	 * @param int    $post_id       Post.
+	 * @param string $status        Status.
+	 * @param string $post_type     Post type.
+	 * @param int    $post_parent   Parent.
+	 * @param string $original_slug The slug asked for.
+	 * @return string
+	 */
+	public static function keep_bases_free( $slug, $post_id, $status, $post_type, $post_parent, $original_slug ): string {
+		unset( $post_id, $status, $original_slug );
+		$slug = (string) $slug;
+		if ( (int) $post_parent > 0 || ! in_array( (string) $post_type, array( 'page', 'post' ), true ) || ! in_array( $slug, self::bases(), true ) ) {
+			return $slug;
+		}
+		$taken = self::bases();
+		for ( $i = 2; $i < 100; $i++ ) {
+			$try = $slug . '-' . $i;
+			if ( ! in_array( $try, $taken, true ) && ! get_page_by_path( $try, OBJECT, array( 'page', 'post' ) ) ) {
+				return $try;
+			}
+		}
+		return $slug . '-' . wp_rand( 100, 999 );
+	}
+
+	/**
+	 * `admin_notices`: tells an administrator, once, that activation moved
+	 * an address because something on the site already used it.
+	 *
+	 * @return void
+	 */
+	public static function moved_notice(): void {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+		$moved = get_option( self::MOVED_OPTION );
+		if ( ! is_array( $moved ) || array() === $moved ) {
+			return;
+		}
+		delete_option( self::MOVED_OPTION );
+		foreach ( $moved as $kind => $change ) {
+			$message = 'app' === $kind
+				/* translators: 1: the address that was taken, 2: the address used instead. */
+				? __( 'Cliezoo: the address /%1$s/ is already used on this site, so the Cliezoo app is at /%2$s/ instead. You can change it in Cliezoo → Settings → Advanced.', 'cliezoo' )
+				/* translators: 1: the address that was taken, 2: the address used instead. */
+				: __( 'Cliezoo: the address /%1$s/ is already used on this site, so Cliezoo\'s public links use /%2$s/ instead. You can change it in Cliezoo → Settings → Advanced.', 'cliezoo' );
+			printf(
+				'<div class="notice notice-info is-dismissible"><p>%s</p></div>',
+				esc_html( sprintf( $message, (string) ( $change['from'] ?? '' ), (string) ( $change['to'] ?? '' ) ) )
+			);
+		}
 	}
 
 	/**
@@ -321,7 +482,7 @@ final class AppRouter {
 		$routes          = self::bases();
 		$routes[ $kind ] = $base;
 		update_option( self::OPTION, $routes, true );
-		set_transient( 'cliezoo_flush_rewrites', 1, HOUR_IN_SECONDS );
+		self::ask_for_flush();
 		return array();
 	}
 }

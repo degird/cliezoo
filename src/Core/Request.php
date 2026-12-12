@@ -29,8 +29,11 @@ final class Request {
 		if ( defined( 'CLIEZOO_TRUSTED_PROXY_HEADER' ) ) {
 			$header = 'HTTP_' . strtoupper( str_replace( '-', '_', (string) CLIEZOO_TRUSTED_PROXY_HEADER ) );
 			if ( isset( $_SERVER[ $header ] ) ) {
+				// A proxy adds the address it saw to the right of the list,
+				// and anything to its left is whatever the client sent: the
+				// trusted proxy's own entry is the last one.
 				$parts        = explode( ',', sanitize_text_field( wp_unslash( $_SERVER[ $header ] ) ) );
-				$candidates[] = trim( $parts[0] );
+				$candidates[] = trim( (string) end( $parts ) );
 			}
 		}
 		if ( isset( $_SERVER['REMOTE_ADDR'] ) ) {

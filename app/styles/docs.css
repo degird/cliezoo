@@ -254,6 +254,25 @@
 		min-width: 0;
 	}
 
+	/* A toggle heading reads as a heading (D-0170). */
+	.cz-doc [data-heading="1"] > summary,
+	.cz-doc [data-heading="1"] summary {
+		font-size: 1.5rem;
+		font-weight: 700;
+	}
+
+	.cz-doc [data-heading="2"] > summary,
+	.cz-doc [data-heading="2"] summary {
+		font-size: 1.25rem;
+		font-weight: 700;
+	}
+
+	.cz-doc [data-heading="3"] > summary,
+	.cz-doc [data-heading="3"] summary {
+		font-size: 1.1rem;
+		font-weight: 600;
+	}
+
 	.cz-doc details.cz-details > summary {
 		font-weight: 600;
 		cursor: pointer;

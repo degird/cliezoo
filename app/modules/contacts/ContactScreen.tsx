@@ -12,8 +12,11 @@ import { WatchButton } from '../../packages/app/WatchButton';
 import { NotesPanel, TodosPanel } from '../../packages/app/record/NotesPanel';
 import { RecordForm } from '../../packages/app/form/RecordForm';
 import { RouterLink } from '../../packages/app';
+import { PortalPanel } from './PortalPanel';
 import { MarketingPanel } from './MarketingPanel';
 import { SignInsPanel } from './SignInsPanel';
+import { ViewAsButton } from '../portal/ViewAsButton';
+import { EmailThem } from '../emails/EmailThem';
 
 type Contact = Record< string, unknown > & { uid: string; name: string };
 
@@ -147,11 +150,26 @@ export default function ContactScreen() {
 				}
 				actions={
 					<>
+						<EmailThem
+							about="contacts"
+							uid={ uid }
+							to={ String( record?.email ?? '' ) }
+							client={
+								( record?.client as { uid?: string } | null )
+									?.uid
+							}
+						/>
 						{ !! record && (
 							<WatchButton
 								type="contacts"
 								uid={ uid }
 								label={ String( record.name ?? '' ) }
+							/>
+						) }
+						{ 'active' === record?.portal_status && (
+							<ViewAsButton
+								contact={ uid }
+								name={ String( record?.name ?? '' ) }
 							/>
 						) }
 						<Button
@@ -165,6 +183,7 @@ export default function ContactScreen() {
 				rail={
 					record ? (
 						<>
+							<PortalPanel contact={ record } />
 							<MarketingPanel
 								email={ String( record.email ?? '' ) }
 							/>

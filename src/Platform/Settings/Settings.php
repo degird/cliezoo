@@ -121,6 +121,26 @@ final class Settings {
 	}
 
 	/**
+	 * One value as it was saved, without the schemas: for what runs before
+	 * WordPress's init, where registering the schemas (whose labels are
+	 * translated) would load the translations before the language is known.
+	 *
+	 * @param string $module   Module.
+	 * @param string $key      Key.
+	 * @param mixed  $fallback Value when nothing was saved.
+	 * @return mixed
+	 */
+	public function stored( string $module, string $key, $fallback = null ) {
+		$cached = wp_cache_get( 'settings_' . $module, 'cliezoo' );
+		if ( ! is_array( $cached ) ) {
+			$cached = get_option( 'cliezoo_settings_' . $module, array() );
+			$cached = is_array( $cached ) ? $cached : array();
+			wp_cache_set( 'settings_' . $module, $cached, 'cliezoo' );
+		}
+		return array_key_exists( $key, $cached ) ? $cached[ $key ] : $fallback;
+	}
+
+	/**
 	 * One value.
 	 *
 	 * @param string $module Module.
@@ -165,6 +185,21 @@ final class Settings {
 		 * @param array  $values Values being saved.
 		 * @param string $module Module id.
 		 */
+		// The saved AI key goes wherever the provider's address says. Kept
+		// when the address changed, anybody who may set AI up could point it
+		// at their own https host, press Test and be sent the key they may
+		// not read (E-0173). A new address takes the key typed again.
+		if ( 'ai' === $module && array_key_exists( 'revoye_base', $values )
+			&& trim( (string) $values['revoye_base'] ) !== trim( (string) ( $current['revoye_base'] ?? '' ) )
+			&& '' !== (string) ( $current['revoye_key'] ?? '' )
+			// Cleared ('') the key goes nowhere; not given, or given back as
+			// the mask, it would go to the new address.
+			&& ( ! array_key_exists( 'revoye_key', $values ) || '__cliezoo_secret__' === (string) $values['revoye_key'] ) ) {
+			throw ActionError::validation(
+				__( 'Some settings are not valid.', 'cliezoo' ),
+				array( 'revoye_base' => __( 'A new address needs the API key entered again.', 'cliezoo' ) )
+			);
+		}
 		$values = (array) apply_filters( 'cliezoo_settings_before_save', $values, $module );
 		foreach ( $values as $key => $value ) {
 			if ( ! isset( $schema[ $key ] ) ) {

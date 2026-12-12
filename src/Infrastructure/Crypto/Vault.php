@@ -67,8 +67,56 @@ final class Vault {
 			$material = str_starts_with( $configured, 'base64:' ) ? (string) base64_decode( substr( $configured, 7 ), true ) : $configured; // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Key encoding.
 			return sodium_crypto_generichash( $material, '', SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_KEYBYTES );
 		}
-		$salts = ( defined( 'AUTH_KEY' ) ? AUTH_KEY : '' ) . ( defined( 'SECURE_AUTH_KEY' ) ? SECURE_AUTH_KEY : '' );
-		return hash_hkdf( 'sha256', $salts, SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_KEYBYTES, 'cliezoo-vault-v1', 'cliezoo' );
+		return hash_hkdf( 'sha256', self::salt_material(), SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_KEYBYTES, 'cliezoo-vault-v1', 'cliezoo' );
+	}
+
+	/**
+	 * Whether wp-config.php's AUTH_KEY or SECURE_AUTH_KEY is missing, empty
+	 * or still WordPress's placeholder: a key built from them could be
+	 * worked out by anyone.
+	 *
+	 * @return bool
+	 */
+	public static function weak_salts(): bool {
+		foreach ( array( 'AUTH_KEY', 'SECURE_AUTH_KEY' ) as $name ) {
+			$value = defined( $name ) ? (string) constant( $name ) : '';
+			if ( '' === trim( $value ) || 'put your unique phrase here' === $value ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * What the salt-derived key is made from.
+	 *
+	 * Real salts are used as they are, so the key on a properly set-up site
+	 * never changes. Missing or placeholder ones are replaced, as WordPress
+	 * itself does in wp_salt(), by the random salts it keeps in the database.
+	 *
+	 * @return string
+	 */
+	private static function salt_material(): string {
+		$raw = ( defined( 'AUTH_KEY' ) ? (string) AUTH_KEY : '' ) . ( defined( 'SECURE_AUTH_KEY' ) ? (string) SECURE_AUTH_KEY : '' );
+		if ( ! self::weak_salts() || ! function_exists( 'wp_salt' ) ) {
+			return $raw;
+		}
+		return wp_salt( 'auth' ) . wp_salt( 'secure_auth' );
+	}
+
+	/**
+	 * The key the placeholder salts gave before they were replaced, which
+	 * secrets saved back then were encrypted with. Null when the salts are
+	 * real (nothing was ever encrypted that way).
+	 *
+	 * @return string|null
+	 */
+	private static function legacy_weak_key(): ?string {
+		if ( ! self::weak_salts() || self::configured_key() ) {
+			return null;
+		}
+		$raw = ( defined( 'AUTH_KEY' ) ? (string) AUTH_KEY : '' ) . ( defined( 'SECURE_AUTH_KEY' ) ? (string) SECURE_AUTH_KEY : '' );
+		return hash_hkdf( 'sha256', $raw, SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_KEYBYTES, 'cliezoo-vault-v1', 'cliezoo' );
 	}
 
 	/**
@@ -124,12 +172,36 @@ final class Vault {
 		}
 		$nonce  = substr( $raw, 0, SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_NPUBBYTES );
 		$cipher = substr( $raw, SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_NPUBBYTES );
-		try {
-			$plain = sodium_crypto_aead_xchacha20poly1305_ietf_decrypt( $cipher, $context, $nonce, $this->key() );
-		} catch ( \SodiumException $e ) {
-			return null;
+		$plain  = self::open( $cipher, $context, $nonce, $this->key() );
+		// Saved while the placeholder salts were the key: still readable,
+		// and written again under the current key the next time it is saved.
+		$legacy = null === $this->key ? self::legacy_weak_key() : null;
+		if ( false === $plain && null !== $legacy && substr( bin2hex( sodium_crypto_generichash( $legacy, '', 16 ) ), 0, 8 ) === $parts[1] ) {
+			$plain = self::open( $cipher, $context, $nonce, $legacy );
 		}
 		return false === $plain ? null : $plain;
+	}
+
+	/**
+	 * Opens one ciphertext with one key; false when it does not open.
+	 *
+	 * The sodium extension returns false for a wrong key or changed data;
+	 * WordPress's sodium_compat, which runs where the extension is missing,
+	 * throws instead. Both come out the same here, so a secret that the
+	 * current key does not open is still tried with the older one.
+	 *
+	 * @param string $cipher  Ciphertext with its tag.
+	 * @param string $context Binding context.
+	 * @param string $nonce   Nonce.
+	 * @param string $key     32-byte key.
+	 * @return string|false
+	 */
+	private static function open( string $cipher, string $context, string $nonce, string $key ) {
+		try {
+			return sodium_crypto_aead_xchacha20poly1305_ietf_decrypt( $cipher, $context, $nonce, $key );
+		} catch ( \SodiumException $e ) {
+			return false;
+		}
 	}
 
 	/**
@@ -197,7 +269,7 @@ final class Vault {
 		};
 		foreach ( self::locations() as $location ) {
 			list( $table, $column, $context ) = $location;
-			$rows                             = (array) $wpdb->get_results( $wpdb->prepare( "SELECT * FROM %i WHERE %i IS NOT NULL AND %i <> ''", $table, $column, $column ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Re-encrypting stored secrets in place.
+			$rows                             = (array) $wpdb->get_results( "SELECT * FROM {$table} WHERE {$column} IS NOT NULL AND {$column} <> ''", ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table/column from code.
 			foreach ( $rows as $row ) {
 				$fresh = $move( (string) $row[ $column ], (string) call_user_func( $context, $row ) );
 				if ( null !== $fresh && ! $dry ) {
@@ -208,12 +280,23 @@ final class Vault {
 		foreach ( self::option_locations() as $location ) {
 			list( $option, $key, $context ) = $location;
 			$values                         = get_option( $option );
-			if ( ! is_array( $values ) || empty( $values[ $key ] ) || ! is_string( $values[ $key ] ) ) {
+			// "oidc.secret": a value inside a value.
+			$path = explode( '.', (string) $key );
+			$blob = $values;
+			foreach ( $path as $step ) {
+				$blob = is_array( $blob ) ? ( $blob[ $step ] ?? null ) : null;
+			}
+			if ( ! is_string( $blob ) || '' === $blob ) {
 				continue;
 			}
-			$fresh = $move( $values[ $key ], (string) $context );
+			$fresh = $move( $blob, (string) $context );
 			if ( null !== $fresh && ! $dry ) {
-				$values[ $key ] = $fresh;
+				$at = &$values;
+				foreach ( $path as $step ) {
+					$at = &$at[ $step ];
+				}
+				$at = $fresh;
+				unset( $at );
 				update_option( $option, $values, false );
 				wp_cache_delete( 'settings_' . substr( $option, strlen( 'cliezoo_settings_' ) ), 'cliezoo' );
 			}
@@ -237,7 +320,8 @@ final class Vault {
 	}
 
 	/**
-	 * Settings holding secrets: [option, key, context].
+	 * Settings holding secrets: [option, key, context]; the key may name a
+	 * value inside a value ("oidc.secret").
 	 *
 	 * The AI provider key is kept in the AI settings (encrypted as it is
 	 * saved, context "ai_key"), which is why it is listed here by default.
@@ -281,8 +365,7 @@ final class Vault {
 	 * @return string
 	 */
 	public static function salts_key(): string {
-		$salts = ( defined( 'AUTH_KEY' ) ? AUTH_KEY : '' ) . ( defined( 'SECURE_AUTH_KEY' ) ? SECURE_AUTH_KEY : '' );
-		return hash_hkdf( 'sha256', $salts, SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_KEYBYTES, 'cliezoo-vault-v1', 'cliezoo' );
+		return hash_hkdf( 'sha256', self::salt_material(), SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_KEYBYTES, 'cliezoo-vault-v1', 'cliezoo' );
 	}
 
 	/**

@@ -20,6 +20,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+// phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Exception messages are returned as JSON by the REST layer and never printed as HTML.
+
 /**
  * Hooks list validation, seeding and the lists API.
  */
@@ -55,6 +57,35 @@ final class TaxonomiesModule extends BaseModule {
 			10,
 			3
 		);
+		// A value already in the list, or a list nothing declares, is a
+		// mistake to say so about: the unique key turned the first into
+		// "Something went wrong" (a second label that slugs the same, or any
+		// second label in a script the slug drops), and the second left a
+		// value no field ever reads.
+		$guard = static function ( array $data, ?array $row ) use ( $lists ): array {
+			$list  = (string) ( $data['list'] ?? ( $row['list'] ?? '' ) );
+			$value = (string) ( $data['value'] ?? ( $row['value'] ?? '' ) );
+			if ( null === $row && ! isset( $lists()->definitions()[ $list ] ) ) {
+				throw \Cliezoo\Core\Actions\ActionError::validation(
+					__( 'Some settings are not valid.', 'cliezoo' ),
+					array( 'list' => __( 'There is no such list.', 'cliezoo' ) )
+				);
+			}
+			if ( null !== $row && $list === (string) $row['list'] && $value === (string) $row['value'] ) {
+				return $data;
+			}
+			foreach ( $lists()->values( $list ) as $existing ) {
+				if ( $existing['value'] === $value ) {
+					throw \Cliezoo\Core\Actions\ActionError::validation(
+						__( 'This list already has that value.', 'cliezoo' ),
+						array( 'value' => __( 'This list already has that value.', 'cliezoo' ) )
+					);
+				}
+			}
+			return $data;
+		};
+		add_filter( 'cliezoo_taxonomy_terms_before_create', static fn( array $data ): array => $guard( $data, null ), 5 );
+		add_filter( 'cliezoo_taxonomy_terms_before_update', static fn( array $data, array $row ): array => $guard( $data, $row ), 5, 2 );
 		// New modules or upgrades may declare new lists: seed after every migration run (idempotent).
 		add_action( 'cliezoo_migrated', static fn() => $lists()->seed() );
 		foreach ( array( 'created', 'updated' ) as $event ) {

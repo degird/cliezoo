@@ -72,7 +72,21 @@ export function TextField( {
 					className={ inputClass }
 				/>
 			) : (
-				<Input placeholder={ placeholder } className={ inputClass } />
+				<Input
+					placeholder={ placeholder }
+					className={
+						// A text field's padding left a colour picker's swatch
+						// no height at all — a thin line where the colour
+						// should be. Same height as a text field, a thin inset,
+						// and the swatch filling the rest.
+						'color' === props.type
+							? cx(
+									inputClass,
+									'h-9.5 cursor-pointer p-1 [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:rounded-sm [&::-webkit-color-swatch]:border-0 [&::-moz-color-swatch]:rounded-sm [&::-moz-color-swatch]:border-0'
+								)
+							: inputClass
+					}
+				/>
 			) }
 			{ description && (
 				<Text slot="description" className={ helpClass }>
@@ -181,7 +195,15 @@ export function Select< T extends SelectOption >( {
 					'flex items-center justify-between gap-2 text-start data-[focus-visible]:border-focus data-[focus-visible]:ring-2 data-[focus-visible]:ring-focus/25'
 				) }
 			>
-				<SelectValue className="truncate data-[placeholder]:text-subtle" />
+				{ /* The chosen option's words only. Left to itself the value
+				     copies the whole list row — its column of text and the
+				     hidden tick — which wrapped to a second line inside a
+				     one-line field: taller than a text box, text off centre. */ }
+				<SelectValue className="truncate data-[placeholder]:text-subtle">
+					{ ( { isPlaceholder, selectedText, defaultChildren } ) =>
+						isPlaceholder ? defaultChildren : selectedText
+					}
+				</SelectValue>
 				<ChevronDown
 					size={ 16 }
 					className="shrink-0 text-muted"
@@ -244,6 +266,12 @@ export function Option( {
 	);
 }
 
+/*
+ * A checkbox and a switch are `relative` so React Aria's hidden input, which
+ * is positioned absolutely, stays inside them. Without it the input is
+ * placed against some ancestor outside a table's scroll box, and a table of
+ * checkboxes wider than a phone widened the whole page.
+ */
 export function Checkbox( {
 	children,
 	className,
@@ -254,7 +282,7 @@ export function Checkbox( {
 			{ ...props }
 			className={ withClass(
 				className as string,
-				'group flex items-center gap-2 text-sm text-fg data-[disabled]:opacity-50'
+				'group relative flex items-center gap-2 text-sm text-fg data-[disabled]:opacity-50'
 			) }
 		>
 			<span
@@ -282,7 +310,7 @@ export function Switch( {
 			{ ...props }
 			className={ withClass(
 				className as string,
-				'group flex items-center gap-2.5 text-sm text-fg data-[disabled]:opacity-50'
+				'group relative flex items-center gap-2.5 text-sm text-fg data-[disabled]:opacity-50'
 			) }
 		>
 			<span

@@ -14,7 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /**
- * A feature area (clients, leads…). Every module implements it.
+ * A feature area (clients, invoices…). Free and Pro modules implement it.
  */
 interface Module {
 

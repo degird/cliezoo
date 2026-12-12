@@ -1,7 +1,7 @@
 /**
  * The extension registry (Blueprint §11.4): routes, navigation, slot fills,
  * field types, AI actions, widgets and commands. Free modules register here,
- * and so do add-ons through window.cliezoo.app.
+ * and so do Cliezoo Pro and third-party add-ons through window.cliezoo.app.
  * Registrations must happen before DOMContentLoaded (deferred scripts run
  * in order before it), when the router is built.
  */
@@ -24,6 +24,12 @@ export interface NavItem {
 	label: string;
 	/** Path inside the app, e.g. "/projects". */
 	to: string;
+	/**
+	 * The area the item stands for, where `to` is one screen inside it
+	 * ("/catalogue" for a link to "/catalogue/tax-rates"): the item reads
+	 * as current on every screen of the area, not only the one it opens.
+	 */
+	section?: string;
 	icon?: ComponentType< {
 		size?: number | string;
 		className?: string;
@@ -84,6 +90,13 @@ export interface SlotFill< P = Record< string, unknown > > {
 	 * tab in "project.tabs". Slots that just render fills ignore it.
 	 */
 	label?: string;
+	/**
+	 * What it is called for the record at hand, where that changes it (a
+	 * menu item that reads "Publish" or "Settings"); `label` otherwise.
+	 */
+	describe?: ( props: Record< string, unknown > ) => string;
+	/** Its icon, where a slot shows fills as the items of a menu. */
+	icon?: ReactNode;
 }
 
 export interface Command {
@@ -332,6 +345,65 @@ export function getAiStreamer(): AiStreamer | null {
 }
 
 /**
+ * What an add-on offers for an upload given another name because one of
+ * the same name was there (§31): "Make it a new version instead", say.
+ */
+export type RenamedUpload = ( upload: {
+	/** The file just uploaded. */
+	uid: string;
+	/** The name it was given, e.g. "Brief (2).pdf". */
+	named: string;
+	/** The name it came with, the other file's. */
+	asked: string;
+} ) => { label: string; onAction: () => void } | null;
+
+let renamedUpload: RenamedUpload | null = null;
+
+/**
+ * Sets what is offered for a renamed upload; null for nothing.
+ *
+ * @param offer The offer.
+ */
+export function registerRenamedUpload( offer: RenamedUpload | null ): void {
+	renamedUpload = offer;
+}
+
+/**
+ * What is offered for a renamed upload, if an add-on offers anything.
+ */
+export function getRenamedUpload(): RenamedUpload | null {
+	return renamedUpload;
+}
+
+/**
+ * What a file dropped onto another file does, when an add-on says
+ * (D-0160: a new version of it). Without one, a drop on a file is a drop
+ * on the folder, as before.
+ */
+export type FileDrop = (
+	onto: { uid: string; name: string },
+	dropped: File
+) => Promise< void >;
+
+let fileDrop: FileDrop | null = null;
+
+/**
+ * Sets what a file dropped onto a file does; null for nothing.
+ *
+ * @param handler The handler.
+ */
+export function registerFileDrop( handler: FileDrop | null ): void {
+	fileDrop = handler;
+}
+
+/**
+ * What a file dropped onto a file does, if an add-on says.
+ */
+export function getFileDrop(): FileDrop | null {
+	return fileDrop;
+}
+
+/**
  * Fills a named slot, e.g. "project.tabs", "invoice.sidebar", "settings.sections".
  *
  * @param slot Slot name.
@@ -481,10 +553,67 @@ export function registerPortalSection(
 }
 
 /**
+ * Adds portal sections that nobody has registered yet, without telling the
+ * registry's subscribers. This is for defaults filled in lazily while a screen
+ * renders: waking subscribers then would update other components in the middle
+ * of that render. Sections are only ever looked up by id, after the fill.
+ *
+ * @param sections Sections to add where their id is not taken.
+ */
+export function fillPortalSections( sections: PortalSectionDef[] ): void {
+	for ( const one of sections ) {
+		if ( ! portalSection( one.id ) ) {
+			registry.portalSections.push( one );
+		}
+	}
+}
+
+/**
  * A registered portal section, or null.
  *
  * @param id Section id.
  */
 export function portalSection( id: string ): PortalSectionDef | null {
 	return registry.portalSections.find( ( one ) => one.id === id ) ?? null;
+}
+
+/** What a record's content is saved with, and what an add-on's saver gives back. */
+export interface ContentSave< T = unknown > {
+	uid: string;
+	content: T;
+	/** The content this stretch of edits started from. */
+	base: T;
+	/** The record's version when it was read. */
+	etag: string;
+}
+
+/** Saves, and hands back the content as kept (merged, it may differ). */
+export type ContentSaver< T = unknown > = (
+	input: ContentSave< T >
+) => Promise< T | void >;
+
+const savers = new Map< string, ContentSaver< unknown > >();
+
+/**
+ * Saves a kind of record's content another way (Pro's co-editing, which
+ * merges what several people changed). The screen saves it itself when
+ * nothing is registered.
+ *
+ * @param entity The kind of record.
+ * @param saver  How it is saved.
+ */
+export function registerContentSaver< T >(
+	entity: string,
+	saver: ContentSaver< T >
+): void {
+	savers.set( entity, saver as unknown as ContentSaver< unknown > );
+}
+
+/**
+ * The saver an add-on registered for a kind of record, if any.
+ *
+ * @param entity The kind of record.
+ */
+export function contentSaver< T >( entity: string ): ContentSaver< T > | null {
+	return ( savers.get( entity ) as ContentSaver< T > | undefined ) ?? null;
 }

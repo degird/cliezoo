@@ -56,6 +56,13 @@ export interface FieldInputProps {
 	ai?: Pick< AiMenuProps, 'place' | 'record' | 'extras' | 'about' >;
 	/** A long text written with formatting (markdown), with a toolbar. */
 	rich?: boolean;
+	/** Whether a rich editor offers people to @mention. */
+	mentions?: boolean;
+	/** A rich editor's pictures: addresses and how to add one. */
+	pictures?: {
+		map: Record< string, string >;
+		upload: ( file: File ) => Promise< { uid: string; name: string } >;
+	};
 	/**
 	 * Hands a chosen reference back as a chip ({ uid, label }) rather
 	 * than its uid alone, for a caller that shows what was chosen
@@ -68,7 +75,7 @@ export interface FieldInputProps {
  * The values of an editable list, for `listed` fields.
  * @param key
  */
-function useListValues( key: string ) {
+export function useListValues( key: string ) {
 	return useQuery( {
 		queryKey: [ 'lists' ],
 		staleTime: 5 * 60_000,
@@ -78,7 +85,14 @@ function useListValues( key: string ) {
 				await api.get<
 					Record<
 						string,
-						{ values: Array< { value: string; label: string } > }
+						{
+							values: Array< {
+								value: string;
+								label: string;
+								/** The parent values it belongs to; empty is all. */
+								for?: string[];
+							} >;
+						}
 					>
 				>( '/lists' )
 			).data,
@@ -174,9 +188,22 @@ export function controlFor( field: FieldMeta ): string {
 	if ( 'json' === field.type && 'tags' === field.key ) {
 		return 'tags';
 	}
-	// Other email addresses are a list too, written the same way.
-	if ( 'json' === field.type && 'emails' === field.key ) {
+	// Other email addresses are a list too, written the same way, as are
+	// the addresses an email is copied to (a recurring invoice's CC).
+	if (
+		'json' === field.type &&
+		( 'emails' === field.key || 'cc' === field.key )
+	) {
 		return 'emails';
+	}
+	// Time spent, written as a clock (D-0006): "1:30" rather than 90.
+	if ( 'int' === field.type && 'minutes' === field.key ) {
+		return 'duration';
+	}
+	// The currencies a way of being paid takes (D-0104): codes, kept as a
+	// list in JSON, which nothing on a screen could set.
+	if ( 'json' === field.type && 'currencies' === field.key ) {
+		return 'currencies';
 	}
 	return 'text';
 }
@@ -194,6 +221,8 @@ export function controlFor( field: FieldMeta ): string {
  * @param root0.refQuery
  * @param root0.ai
  * @param root0.rich
+ * @param root0.mentions
+ * @param root0.pictures
  * @param root0.refChip
  */
 export function FieldInput( {
@@ -206,6 +235,8 @@ export function FieldInput( {
 	refQuery,
 	ai,
 	rich = false,
+	mentions = false,
+	pictures,
 	refChip = false,
 }: FieldInputProps ) {
 	// A type an add-on registered (registerFieldType) is edited its way.
@@ -281,7 +312,7 @@ export function FieldInput( {
 	}
 
 	if ( 'list' === control ) {
-		return <ListedInput { ...{ field, value, onChange, common } } />;
+		return <ListedInput { ...{ field, value, onChange, common, draft } } />;
 	}
 
 	if ( 'enum' === control ) {
@@ -343,6 +374,35 @@ export function FieldInput( {
 		);
 	}
 
+	if ( 'duration' === control ) {
+		return <DurationInput { ...{ value, onChange, common } } />;
+	}
+
+	if ( 'currencies' === control ) {
+		return (
+			<TagsInput
+				value={ value }
+				onChange={ ( next: unknown ) =>
+					onChange(
+						Array.isArray( next )
+							? next.map( ( one ) => String( one ).toUpperCase() )
+							: next
+					)
+				}
+				common={ {
+					...common,
+					description:
+						common.description ??
+						__(
+							'Three-letter codes, such as GBP or BDT. None means any.',
+							'cliezoo'
+						),
+				} }
+				longest={ 3 }
+			/>
+		);
+	}
+
 	if ( 'multiline' === control ) {
 		const box = rich ? (
 			<MarkdownField
@@ -350,6 +410,8 @@ export function FieldInput( {
 				description={ common.description }
 				errorMessage={ common.errorMessage }
 				isDisabled={ common.isDisabled }
+				mentions={ mentions }
+				pictures={ pictures }
 				value={ text( value ) }
 				onChange={ ( next: string ) =>
 					onChange( '' === next ? null : next )
@@ -553,16 +615,106 @@ function MoneyInput( {
 	);
 }
 
+/**
+ * Minutes as a clock, "1:30", for a time entry (D-0006).
+ *
+ * @param minutes Minutes.
+ */
+export function asClock( minutes: number ): string {
+	const whole = Math.max( 0, Math.round( minutes ) );
+	return `${ Math.floor( whole / 60 ) }:${ String( whole % 60 ).padStart(
+		2,
+		'0'
+	) }`;
+}
+
+/**
+ * What was typed as a duration, in minutes: "1:30", "1h 30m", "1.5h" or a
+ * plain number of minutes. Null when it is none of those.
+ *
+ * @param typed What was typed.
+ */
+export function minutesOf( typed: string ): number | null {
+	const text = typed.trim().toLowerCase();
+	if ( '' === text ) {
+		return null;
+	}
+	const clock = text.match( /^(\d{1,3}):([0-5]?\d)$/ );
+	if ( clock ) {
+		return Number( clock[ 1 ] ) * 60 + Number( clock[ 2 ] );
+	}
+	const words = text.match( /^(?:(\d+(?:\.\d+)?)\s*h)?\s*(?:(\d+)\s*m)?$/ );
+	if ( words && ( words[ 1 ] || words[ 2 ] ) ) {
+		return Math.round(
+			Number( words[ 1 ] ?? 0 ) * 60 + Number( words[ 2 ] ?? 0 )
+		);
+	}
+	return /^\d+$/.test( text ) ? Number( text ) : null;
+}
+
+function DurationInput( {
+	value,
+	onChange,
+	common,
+}: {
+	value: unknown;
+	onChange: ( next: unknown ) => void;
+	common: Record< string, unknown >;
+} ) {
+	const [ typed, setTyped ] = useState( () =>
+		Number( value ) > 0 ? asClock( Number( value ) ) : ''
+	);
+	return (
+		<TextField
+			{ ...common }
+			value={ typed }
+			description={
+				( common.description as string | undefined ) ??
+				__( 'As hours and minutes, like 1:30.', 'cliezoo' )
+			}
+			onChange={ ( next: string ) => {
+				setTyped( next );
+				const minutes = minutesOf( next );
+				onChange( null === minutes ? null : minutes );
+			} }
+		/>
+	);
+}
+
+/**
+ * The values of a list that fit what else is on the form: a task's
+ * sub-types are only its type's (C-0328).
+ *
+ * @param field  The field.
+ * @param values Every value of its list.
+ * @param draft  The rest of the form.
+ */
+export function valuesFor< T extends { value: string; for?: string[] } >(
+	field: FieldMeta,
+	values: T[],
+	draft?: Record< string, unknown >
+): T[] {
+	if ( 'subtype' !== field.key || ! draft?.type ) {
+		return values;
+	}
+	const type = String( draft.type );
+	return values.filter(
+		( one ) => ! one.for?.length || one.for.includes( type )
+	);
+}
+
 function ListedInput( {
 	field,
 	value,
 	onChange,
 	common,
+	draft,
 }: {
 	field: FieldMeta;
 	value: unknown;
 	onChange: ( value: unknown ) => void;
 	common: Record< string, unknown >;
+	draft?: Record< string, unknown >;
 } ) {
 	const values = useListValues( field.list ?? '' );
 	if ( values.isError ) {
@@ -577,10 +729,12 @@ function ListedInput( {
 	return (
 		<Select
 			{ ...common }
-			items={ ( values.data ?? [] ).map( ( option ) => ( {
-				id: option.value,
-				label: option.label,
-			} ) ) }
+			items={ valuesFor( field, values.data ?? [], draft ).map(
+				( option ) => ( {
+					id: option.value,
+					label: option.label,
+				} )
+			) }
 			selectedKey={ value ? String( value ) : null }
 			onSelectionChange={ ( key ) =>
 				onChange( null === key ? null : String( key ) )

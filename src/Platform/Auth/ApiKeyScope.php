@@ -63,7 +63,14 @@ final class ApiKeyScope {
 		if ( ! ApiKeys::owns( (int) $user->ID, (string) ( $item['uuid'] ?? '' ) ) ) {
 			return;
 		}
-		if ( defined( 'REST_REQUEST' ) && REST_REQUEST ) {
+		/**
+		 * Whether this is a REST request, where a Cliezoo key may sign in.
+		 * WordPress sets REST_REQUEST for one; tests that call the REST
+		 * server directly say so here.
+		 *
+		 * @param bool $rest Default: REST_REQUEST.
+		 */
+		if ( (bool) apply_filters( 'cliezoo_key_rest_request', defined( 'REST_REQUEST' ) && REST_REQUEST ) ) {
 			return;
 		}
 		$error->add( 'cliezoo_key_rest_only', __( 'A Cliezoo API key works only with the Cliezoo REST API.', 'cliezoo' ) );

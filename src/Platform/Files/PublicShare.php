@@ -282,6 +282,9 @@ final class PublicShare {
 			'mime'     => (string) $row['mime'],
 			'is_image' => Downloads::is_image( (string) $row['mime'] ),
 			'url'      => $may ? Downloads::shared_url( (string) $row['uid'], $link, self::TTL ) : null,
+			// A picture can be looked at on the page, even where it may not
+			// be downloaded: that is what a link to look at it is for.
+			'preview'  => Downloads::is_image( (string) $row['mime'] ) ? Downloads::shared_url( (string) $row['uid'], $link, self::TTL, 'sf', true ) : null,
 		);
 	}
 
@@ -334,8 +337,9 @@ final class PublicShare {
 		$expires = isset( $_GET['e'] ) ? (int) $_GET['e'] : 0;
 		$sig     = isset( $_GET['s'] ) ? sanitize_text_field( wp_unslash( $_GET['s'] ) ) : '';
 		$link    = isset( $_GET['l'] ) ? sanitize_text_field( wp_unslash( $_GET['l'] ) ) : '';
+		$view    = ! empty( $_GET['v'] );
 		// phpcs:enable WordPress.Security.NonceVerification.Recommended
-		if ( '' === $link || ! Downloads::verify_shared( $uid, $link, $expires, $sig ) ) {
+		if ( '' === $link || ! Downloads::verify_shared( $uid, $link, $expires, $sig, $view ) ) {
 			status_header( 403 );
 			exit;
 		}
@@ -346,13 +350,14 @@ final class PublicShare {
 
 		$row = $this->plugin->service( 'files' )->repository()->find_by_uid( $uid );
 		$now = $this->live_link( $link );
-		if ( ! $row || ! $now || ! $this->alive( $row ) || empty( $now['allow_download'] ) ) {
+		// Looking needs a picture; downloading needs the link to allow it.
+		if ( ! $row || ! $now || ! $this->alive( $row ) || ( $view ? ! Downloads::is_image( (string) $row['mime'] ) : empty( $now['allow_download'] ) ) ) {
 			status_header( 404 );
 			exit;
 		}
 
 		$sharer = $this->plugin->get( PublicLinks::class )->sharer( $link );
-		if ( $sharer->is_guest() || ! $this->plugin->get( Uploads::class )->can_download( $sharer, $row ) ) {
+		if ( $sharer->is_guest() || ( ! $view && ! $this->plugin->get( Uploads::class )->can_download( $sharer, $row ) ) ) {
 			status_header( 404 );
 			exit;
 		}
@@ -361,26 +366,42 @@ final class PublicShare {
 			exit;
 		}
 
-		do_action(
-			'cliezoo_audit',
-			'public_link_downloaded',
-			array(
-				'object_type' => 'files',
-				'object_id'   => (int) $row['id'],
-				'link'        => $link,
-				'ip'          => Request::ip(),
-			)
-		);
-		Downloads::output(
+		if ( ! $view ) {
+			do_action(
+				'cliezoo_audit',
+				'public_link_downloaded',
+				array(
+					'object_type' => 'files',
+					'object_id'   => (int) $row['id'],
+					'link'        => $link,
+					'ip'          => Request::ip(),
+				)
+			);
+		}
+		/**
+		 * What a visitor to a share is sent: the file, or (to look at it)
+		 * something drawn from it — a copy with a watermark, say.
+		 *
+		 * @param array<string, mixed> $out  driver, key, mime, name, inline, cache.
+		 * @param array<string, mixed> $row  The file.
+		 * @param array<string, mixed> $now  The public link.
+		 * @param bool                 $view Whether it is to look at, not to download.
+		 */
+		$out = (array) apply_filters(
+			'cliezoo_shared_file_output',
 			array(
 				'driver' => (string) $row['storage_driver'],
 				'key'    => (string) $row['object_key'],
 				'mime'   => (string) $row['mime'],
 				'name'   => (string) $row['name'],
-				'inline' => false,
+				'inline' => $view,
 				'cache'  => 'private, no-store',
-			)
+			),
+			$row,
+			$now,
+			$view
 		);
+		Downloads::output( $out );
 		exit;
 	}
 

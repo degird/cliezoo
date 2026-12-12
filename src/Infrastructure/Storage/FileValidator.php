@@ -42,7 +42,15 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class FileValidator {
 
 	/**
-	 * Allowed extensions → expected MIME prefix ('' = any non-script type).
+	 * Allowed extensions → the content types a file of that kind may sniff
+	 * as (a prefix each). Every type has some (G-0438): a ".pdf" that is
+	 * really a text file, or a ".mp4" that is really a page of script, is
+	 * refused, not only the ones whose extension said "image". Where the
+	 * sniffer cannot tell a format apart (Office's older files, design
+	 * tools' own formats, fonts) "application/octet-stream" is accepted too,
+	 * which still refuses text, markup and scripts. SVG is '' because it is
+	 * read and rewritten by its own sanitiser below. Archives (zip, rar,
+	 * 7z, gz, tar) are not here and cannot be added: they are never stored.
 	 */
 	private const ALLOWED = array(
 		'jpg'     => 'image/',
@@ -51,63 +59,76 @@ final class FileValidator {
 		'gif'     => 'image/',
 		'webp'    => 'image/',
 		'avif'    => 'image/',
-		'heic'    => '',
+		'heic'    => array( 'image/heic', 'image/heif', 'application/octet-stream' ),
 		'bmp'     => 'image/',
 		'tif'     => 'image/',
 		'tiff'    => 'image/',
-		'ico'     => 'image/',
+		'ico'     => array( 'image/', 'application/ico' ),
 		'svg'     => '',
 		'pdf'     => 'application/pdf',
-		'doc'     => '',
-		'docx'    => '',
-		'xls'     => '',
-		'xlsx'    => '',
-		'ppt'     => '',
-		'pptx'    => '',
-		'odt'     => '',
-		'ods'     => '',
-		'odp'     => '',
-		'rtf'     => '',
+		'doc'     => array( 'application/msword', 'application/vnd.ms-office', 'application/x-ole-storage', 'application/CDFV2', 'application/octet-stream' ),
+		'docx'    => array( 'application/vnd.openxmlformats-officedocument.', 'application/zip', 'application/octet-stream' ),
+		'xls'     => array( 'application/vnd.ms-excel', 'application/vnd.ms-office', 'application/x-ole-storage', 'application/CDFV2', 'application/octet-stream' ),
+		'xlsx'    => array( 'application/vnd.openxmlformats-officedocument.', 'application/zip', 'application/octet-stream' ),
+		'ppt'     => array( 'application/vnd.ms-powerpoint', 'application/vnd.ms-office', 'application/x-ole-storage', 'application/CDFV2', 'application/octet-stream' ),
+		'pptx'    => array( 'application/vnd.openxmlformats-officedocument.', 'application/zip', 'application/octet-stream' ),
+		'odt'     => array( 'application/vnd.oasis.opendocument.', 'application/zip' ),
+		'ods'     => array( 'application/vnd.oasis.opendocument.', 'application/zip' ),
+		'odp'     => array( 'application/vnd.oasis.opendocument.', 'application/zip' ),
+		'rtf'     => array( 'text/rtf', 'application/rtf', 'text/plain' ),
 		'txt'     => 'text/',
 		'md'      => 'text/',
-		'csv'     => '',
-		'json'    => '',
-		'xml'     => '',
-		'mp4'     => '',
-		'mov'     => '',
-		'webm'    => '',
-		'm4v'     => '',
-		'avi'     => '',
-		'mkv'     => '',
-		'mp3'     => '',
-		'wav'     => '',
-		'm4a'     => '',
-		'ogg'     => '',
-		'oga'     => '',
-		'aac'     => '',
-		'flac'    => '',
-		'psd'     => '',
-		'ai'      => '',
-		'eps'     => '',
-		'xd'      => '',
-		'fig'     => '',
-		'sketch'  => '',
-		'indd'    => '',
-		'ttf'     => '',
-		'otf'     => '',
-		'woff'    => '',
-		'woff2'   => '',
-		'key'     => '',
-		'pages'   => '',
-		'numbers' => '',
+		'csv'     => array( 'text/', 'application/csv' ),
+		'json'    => array( 'application/json', 'text/' ),
+		'xml'     => array( 'text/xml', 'application/xml', 'text/plain' ),
+		'mp4'     => array( 'video/', 'application/mp4', 'application/octet-stream' ),
+		'mov'     => array( 'video/', 'application/mp4', 'application/octet-stream' ),
+		'webm'    => array( 'video/', 'audio/' ),
+		'm4v'     => array( 'video/', 'application/mp4', 'application/octet-stream' ),
+		'avi'     => array( 'video/', 'application/octet-stream' ),
+		'mkv'     => array( 'video/', 'application/x-matroska', 'application/octet-stream' ),
+		'mp3'     => array( 'audio/', 'video/', 'application/ogg', 'application/octet-stream' ),
+		'wav'     => array( 'audio/', 'video/', 'application/ogg', 'application/octet-stream' ),
+		'm4a'     => array( 'audio/', 'video/', 'application/ogg', 'application/octet-stream' ),
+		'ogg'     => array( 'audio/', 'video/', 'application/ogg', 'application/octet-stream' ),
+		'oga'     => array( 'audio/', 'video/', 'application/ogg', 'application/octet-stream' ),
+		'aac'     => array( 'audio/', 'video/', 'application/ogg', 'application/octet-stream' ),
+		'flac'    => array( 'audio/', 'video/', 'application/ogg', 'application/octet-stream' ),
+		'psd'     => array( 'image/vnd.adobe.photoshop', 'image/x-photoshop', 'application/octet-stream' ),
+		'ai'      => array( 'application/pdf', 'application/postscript', 'application/illustrator', 'application/octet-stream' ),
+		'eps'     => array( 'application/postscript', 'image/x-eps', 'application/octet-stream' ),
+		'xd'      => array( 'application/zip', 'application/octet-stream' ),
+		'fig'     => array( 'application/zip', 'application/octet-stream' ),
+		'sketch'  => array( 'application/zip', 'application/octet-stream' ),
+		'indd'    => array( 'application/x-indesign', 'application/octet-stream' ),
+		'ttf'     => array( 'font/', 'application/font', 'application/x-font', 'application/vnd.ms-opentype', 'application/octet-stream' ),
+		'otf'     => array( 'font/', 'application/font', 'application/x-font', 'application/vnd.ms-opentype', 'application/octet-stream' ),
+		'woff'    => array( 'font/', 'application/font', 'application/x-font', 'application/vnd.ms-opentype', 'application/octet-stream' ),
+		'woff2'   => array( 'font/', 'application/font', 'application/x-font', 'application/vnd.ms-opentype', 'application/octet-stream' ),
+		'key'     => array( 'application/zip', 'application/octet-stream' ),
+		'pages'   => array( 'application/zip', 'application/octet-stream' ),
+		'numbers' => array( 'application/zip', 'application/octet-stream' ),
 		'vtt'     => 'text/',
-		'srt'     => '',
+		'srt'     => array( 'text/', 'application/x-subrip' ),
 	);
 
 	/**
 	 * MIME types that are never accepted, whatever the extension says.
 	 */
 	private const BLOCKED_MIME = array( 'text/html', 'application/xhtml+xml', 'application/x-httpd-php', 'text/x-php', 'application/x-php', 'text/javascript', 'application/javascript', 'application/x-sh', 'text/x-shellscript', 'application/x-msdownload', 'application/x-dosexec', 'application/java-archive' );
+
+	/**
+	 * Whether a sniffed type is one a file of this kind may be: one prefix
+	 * or several; none means the type is looked at elsewhere (SVG).
+	 *
+	 * @param string $mime      Sniffed type.
+	 * @param string $extension Extension.
+	 * @return bool
+	 */
+	private static function mime_fits( string $mime, string $extension ): bool {
+		$expected = array_filter( array_map( 'strval', (array) ( self::allowed()[ $extension ] ?? '' ) ) );
+		return ! $expected || (bool) array_filter( $expected, static fn( string $prefix ): bool => str_starts_with( $mime, $prefix ) );
+	}
 
 	/**
 	 * The allowlist, after the `cliezoo_allowed_extensions` filter. Archive
@@ -120,7 +141,7 @@ final class FileValidator {
 		/**
 		 * Allowed upload extensions. Archives and code types cannot be added.
 		 *
-		 * @param array $allowed Extension => expected MIME prefix.
+		 * @param array $allowed Extension => expected MIME prefix, or a list of them.
 		 */
 		$allowed = (array) apply_filters( 'cliezoo_allowed_extensions', self::ALLOWED );
 		$allowed = array_change_key_case( $allowed, CASE_LOWER );
@@ -176,7 +197,7 @@ final class FileValidator {
 			throw ActionError::validation( __( 'This type of file is not allowed.', 'cliezoo' ) );
 		}
 		$seen = $before . $bytes;
-		self::assert_no_code( $seen );
+		self::assert_no_code( $seen, in_array( $extension, self::TEXT, true ) );
 		// A ZIP-based document is checked whole, by check_document(); in any
 		// other file, a ZIP entry naming code or an archive is refused here.
 		if ( ! self::is_document( $extension ) ) {
@@ -196,8 +217,7 @@ final class FileValidator {
 			if ( in_array( $mime, self::BLOCKED_MIME, true ) ) {
 				throw ActionError::validation( __( 'This file looks like a script and cannot be uploaded.', 'cliezoo' ) );
 			}
-			$expected = (string) ( self::allowed()[ $extension ] ?? '' );
-			if ( '' !== $mime && '' !== $expected && ! str_starts_with( $mime, $expected ) ) {
+			if ( '' !== $mime && ! self::mime_fits( $mime, $extension ) ) {
 				throw ActionError::validation( __( 'The file content does not match its extension.', 'cliezoo' ) );
 			}
 		}
@@ -243,13 +263,60 @@ final class FileValidator {
 	 * Refuses bytes holding a PHP opening tag.
 	 *
 	 * @param string $bytes Bytes.
+	 * @param bool   $text  Whether they are a text file's, read for the short tags too.
 	 * @return void
 	 * @throws ActionError When they do.
 	 */
-	public static function assert_no_code( string $bytes ): void {
+	public static function assert_no_code( string $bytes, bool $text = false ): void {
 		if ( false !== stripos( $bytes, '<?php' ) ) {
 			throw self::contains_code();
 		}
+		// In a text file the short tags are looked for everywhere too; in
+		// binary data three bytes like "<?=" turn up by chance.
+		if ( $text && 1 === preg_match( '/<\?=|<script\s+language\s*=\s*["\']?php/i', $bytes ) ) {
+			throw self::contains_code();
+		}
+	}
+
+	/**
+	 * Types that are text, read for every kind of PHP tag.
+	 */
+	private const TEXT = array( 'txt', 'md', 'csv', 'json', 'xml', 'srt', 'vtt', 'svg', 'rtf' );
+
+	/**
+	 * Whether a type is taken in one piece and checked whole, in memory,
+	 * before any of it is written: ZIP-based documents (their contents are
+	 * compressed) and SVG (sanitised before it is written).
+	 *
+	 * @param string $extension Extension.
+	 * @return bool
+	 */
+	public static function is_whole( string $extension ): bool {
+		return self::is_document( $extension ) || 'svg' === strtolower( $extension );
+	}
+
+	/**
+	 * Every check that can run before a file is written, on the whole file
+	 * held in memory: its type, that its content is that type, no code, no
+	 * archive, and for a ZIP-based document every entry opened and read.
+	 * For a file a visitor sends (a form, a receipt), before any copy of it
+	 * is made.
+	 *
+	 * @param string $bytes The whole file.
+	 * @param string $name  Its name.
+	 * @return string The extension.
+	 * @throws ActionError When it may not be stored.
+	 */
+	public static function check_whole( string $bytes, string $name ): string {
+		$extension = self::check_name( $name );
+		self::check_chunk( $bytes, $extension, true );
+		if ( self::is_document( $extension ) ) {
+			self::check_document( $bytes, $extension );
+		}
+		if ( 'svg' === $extension && null === self::sanitize_svg( $bytes ) ) {
+			throw ActionError::validation( __( 'The SVG file could not be read safely.', 'cliezoo' ) );
+		}
+		return $extension;
 	}
 
 	/**
@@ -269,7 +336,7 @@ final class FileValidator {
 			throw ActionError::validation( __( 'Archives and programs cannot be uploaded.', 'cliezoo' ) );
 		}
 		if ( 1 === preg_match( '/<\?php|<\?=|<script\s+language\s*=\s*["\']?php/i', $head ) ) {
-			throw self::contains_code();
+			throw ActionError::validation( __( 'This file contains code and cannot be uploaded.', 'cliezoo' ) );
 		}
 	}
 
@@ -298,8 +365,7 @@ final class FileValidator {
 		if ( in_array( $mime, self::BLOCKED_MIME, true ) && 'svg' !== $extension ) {
 			throw ActionError::validation( __( 'This file looks like a script and cannot be uploaded.', 'cliezoo' ) );
 		}
-		$expected = (string) self::allowed()[ $extension ];
-		if ( '' !== $expected && ! str_starts_with( $mime, $expected ) ) {
+		if ( ! self::mime_fits( $mime, $extension ) ) {
 			throw ActionError::validation( __( 'The file content does not match its extension.', 'cliezoo' ) );
 		}
 		if ( 'svg' === $extension ) {
@@ -307,7 +373,7 @@ final class FileValidator {
 			$mime = 'image/svg+xml';
 		}
 		if ( self::looks_like_php( $path ) ) {
-			throw self::contains_code();
+			throw ActionError::validation( __( 'This file contains code and cannot be uploaded.', 'cliezoo' ) );
 		}
 		// A Word, Excel, OpenDocument… file is a ZIP inside: every name in it
 		// is read, and code, macros or archives refuse it.

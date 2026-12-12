@@ -40,12 +40,18 @@ final class SafeHttp {
 		if ( is_wp_error( $check ) ) {
 			return $check;
 		}
-		list( $host, $port, $ip )   = $check;
+		list( $host, $port, $ip ) = $check;
+		// An allowlisted host passed the check as local, so it is sent as
+		// local too: WordPress's own guard would refuse it after the check
+		// let it through (G-0378).
+		$allow_local                = $allow_local || self::allowlisted( $host );
 		$args                       = array_merge(
 			array(
 				'timeout'     => 20,
 				'redirection' => 0,
-				'user-agent'  => 'Cliezoo/' . ( defined( 'CLIEZOO_VERSION' ) ? CLIEZOO_VERSION : '1' ) . '; ' . home_url(),
+				// The product and its version only: the site's own address is no
+				// business of the services Cliezoo talks to (readme, External services).
+				'user-agent'  => 'Cliezoo/' . ( defined( 'CLIEZOO_VERSION' ) ? CLIEZOO_VERSION : '1' ),
 			),
 			$args
 		);
@@ -168,6 +174,17 @@ final class SafeHttp {
 	public static function resolve( string $host ): array {
 		if ( false !== filter_var( $host, FILTER_VALIDATE_IP ) ) {
 			return array( $host );
+		}
+		/**
+		 * The addresses a host resolves to, before DNS is asked. Null asks
+		 * DNS. Whatever comes back is still checked for private ranges.
+		 *
+		 * @param string[]|null $ips  Addresses, or null.
+		 * @param string        $host Host.
+		 */
+		$given = apply_filters( 'cliezoo_http_resolve', null, $host );
+		if ( is_array( $given ) ) {
+			return array_values( array_filter( array_map( 'strval', $given ), static fn( string $ip ): bool => false !== filter_var( $ip, FILTER_VALIDATE_IP ) ) );
 		}
 		$ips = gethostbynamel( $host );
 		$ips = is_array( $ips ) ? $ips : array();

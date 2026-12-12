@@ -75,7 +75,7 @@ final class ClientsModule extends BaseModule {
 					'legal_name'       => Field::text( 200 )->searchable()->label( __( 'Legal name', 'cliezoo' ) ),
 					'logo_file_id'     => Field::ref( 'files' )->label( __( 'Logo', 'cliezoo' ) ),
 					'initials'         => Field::text( 4 ),
-					'head_count'       => Field::int()->label( __( 'Head count', 'cliezoo' ) ),
+					'head_count'       => Field::int()->range( 0 )->label( __( 'Head count', 'cliezoo' ) ),
 					'website'          => Field::url(),
 					'annual_revenue'   => Field::money()->finance()->label( __( 'Annual revenue', 'cliezoo' ) ),
 					'tax_number'       => Field::text( 60 )->label( __( 'VAT or tax number', 'cliezoo' ) ),
@@ -105,8 +105,6 @@ final class ClientsModule extends BaseModule {
 					'description'      => Field::longtext()->searchable(),
 					// Worked out from what the workspace already knows, and
 					// written down so a list can sort by it.
-					'health_score'     => Field::int()->readonly()->sortable()->label( __( 'Health score', 'cliezoo' ) ),
-					'health_at'        => Field::datetime()->readonly(),
 					// Read-only as a field: it is changed through clients.portal,
 					// which checks a different permission, signs the client's
 					// people out and writes an audit entry.
@@ -124,6 +122,7 @@ final class ClientsModule extends BaseModule {
 					'custom_fields' => true,
 					'searchable'    => true,
 					'title_field'   => 'name',
+					'path'          => 'clients/{uid}',
 					'default_sort'  => 'name',
 					'indexes'       => array(
 						'status' => array( 'status', 'stage' ),
@@ -211,27 +210,8 @@ final class ClientsModule extends BaseModule {
 	public function register( Plugin $plugin ): void {
 		$plugin->container()->set( Clients::class, static fn(): Clients => new Clients( $plugin ) );
 		$plugin->container()->set( ClientTools::class, static fn(): ClientTools => new ClientTools( $plugin ) );
-		$plugin->container()->set( HealthScore::class, static fn(): HealthScore => new HealthScore( $plugin ) );
 
 		add_filter( 'cliezoo_lists', array( Lists::class, 'declare_lists' ) );
-
-		// The health score is the team's view of the relationship, made of
-		// things a client does not see (late internal work, how fast the
-		// team answers); a client reading their own record does not get it.
-		add_filter(
-			'cliezoo_present_clients',
-			static function ( array $out, Entity $entity, array $rows, Actor $actor ): array {
-				if ( $actor->is_staff() ) {
-					return $out;
-				}
-				foreach ( $out as $i => $one ) {
-					unset( $out[ $i ]['health_score'], $out[ $i ]['health_at'] );
-				}
-				return $out;
-			},
-			10,
-			4
-		);
 
 		// What an external agent may do with a client: read them, and create
 		// or correct one. Never delete, and never touch the portal — that is
@@ -277,20 +257,38 @@ final class ClientsModule extends BaseModule {
 		add_filter(
 			'cliezoo_present_clients',
 			static function ( array $out, Entity $entity, array $rows, Actor $actor ) use ( $plugin ): array {
-				$files   = $plugin->service( 'files' );
-				$members = $plugin->service( 'members' )->repository();
+				$files = $plugin->service( 'files' );
+				// The page's logos and team members, one query each, rather
+				// than one per client and one per person on each team.
+				$logos = $files->repository()->find_many( array_column( $rows, 'logo_file_id' ) );
+				$team  = array();
+				if ( $actor->is_staff() ) {
+					$uids = array();
+					foreach ( $rows as $row ) {
+						foreach ( (array) json_decode( (string) ( $row['team'] ?? '' ), true ) as $uid ) {
+							if ( is_string( $uid ) && \Cliezoo\Core\Data\Ulid::valid( $uid ) ) {
+								$uids[ $uid ] = true;
+							}
+						}
+					}
+					if ( $uids ) {
+						foreach ( $plugin->service( 'members' )->repository()->where( array( 'uid' => array_keys( $uids ) ), 'id', 0, true ) as $member ) {
+							$team[ (string) $member['uid'] ] = $member;
+						}
+					}
+				}
 				foreach ( $rows as $i => $row ) {
 					if ( ! isset( $out[ $i ] ) ) {
 						continue;
 					}
 					$out[ $i ]['logo_url'] = null;
-					$logo                  = empty( $row['logo_file_id'] ) ? null : $files->repository()->find( (int) $row['logo_file_id'] );
+					$logo                  = empty( $row['logo_file_id'] ) ? null : ( $logos[ (int) $row['logo_file_id'] ] ?? null );
 					if ( $logo && empty( $logo['deleted_at'] ) && \Cliezoo\Infrastructure\Storage\Downloads::is_image( (string) $logo['mime'] ) && $plugin->policy()->can( $actor, Policy::VIEW, $files->entity(), $logo ) ) {
 						$out[ $i ]['logo_url'] = \Cliezoo\Infrastructure\Storage\Downloads::signed_url( (string) $logo['uid'], DAY_IN_SECONDS, 'avatar' );
 					}
 					$people = array();
-					foreach ( (array) json_decode( (string) ( $row['team'] ?? '' ), true ) as $uid ) {
-						$member = $members->find_by_uid( (string) $uid );
+					foreach ( $actor->is_staff() ? (array) json_decode( (string) ( $row['team'] ?? '' ), true ) : array() as $uid ) {
+						$member = is_string( $uid ) ? ( $team[ $uid ] ?? null ) : null;
 						if ( $member && 'staff' === (string) $member['kind'] ) {
 							$people[] = array(
 								'uid'   => (string) $member['uid'],
@@ -326,15 +324,6 @@ final class ClientsModule extends BaseModule {
 			'cliezoo_register_actions',
 			static function ( ActionRegistry $registry ) use ( $plugin ): void {
 				ClientActions::register( $registry, $plugin );
-			}
-		);
-
-		// Health scores are recalculated overnight, so a list can sort by a
-		// column without computing anything per row.
-		add_action(
-			'cliezoo_every_day',
-			static function () use ( $plugin ): void {
-				$plugin->get( HealthScore::class )->refresh_all();
 			}
 		);
 	}

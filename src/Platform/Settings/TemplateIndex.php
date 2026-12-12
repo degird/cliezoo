@@ -63,9 +63,29 @@ final class TemplateIndex {
 	 */
 	public function kinds(): array {
 		$kinds = array(
+			'project' => array(
+				'label' => __( 'Projects', 'cliezoo' ),
+				'where' => 'settings/work',
+			),
+			'task'    => array(
+				'label' => __( 'Tasks', 'cliezoo' ),
+				'where' => 'settings/work',
+			),
+			'list'    => array(
+				'label' => __( 'Board lists', 'cliezoo' ),
+				'where' => 'settings/work',
+			),
+			'doc'     => array(
+				'label' => __( 'Docs', 'cliezoo' ),
+				'where' => 'docs',
+			),
 			'folders' => array(
 				'label' => __( 'Folders', 'cliezoo' ),
 				'where' => 'files',
+			),
+			'reply'   => array(
+				'label' => __( 'Saved replies', 'cliezoo' ),
+				'where' => 'conversations',
 			),
 			'email'   => array(
 				'label' => __( 'Emails', 'cliezoo' ),
@@ -206,9 +226,9 @@ final class TemplateIndex {
 	 */
 	private function from_shared( string $kind, string $query ): array {
 		global $wpdb;
-		$table = esc_sql( $this->plugin->entities()->get( 'templates' )->table() );
+		$table = $this->plugin->entities()->get( 'templates' )->table();
 		$like  = '%' . $wpdb->esc_like( $query ) . '%';
-		$rows  = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Read across one small table; the name comes from code.
+		$rows  = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Read across one small table; the name comes from code.
 			$wpdb->prepare(
 				"SELECT uid, name, description, updated_at, created_at FROM {$table} WHERE type = %s AND deleted_at IS NULL AND (%s = '' OR name LIKE %s OR description LIKE %s) ORDER BY name LIMIT %d", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- The table name comes from the entity registry.
 				$kind,

@@ -110,6 +110,64 @@ final class CustomFields {
 	}
 
 	/**
+	 * Puts fields in a new order in one go. Every field is checked before
+	 * any is moved, so a field that cannot be moved leaves the order as it
+	 * was rather than half-saved (C-0334). The fields keep the places they
+	 * already held between them, handed out in the new order, so fields left
+	 * out of the list stay where they are.
+	 *
+	 * @param Actor    $actor Who asks.
+	 * @param string[] $uids  Field uids in the new order.
+	 * @return array<int, array<string, mixed>> The fields, in their new order.
+	 * @throws ActionError When a field is missing, removed, on another object, or not the actor's to change.
+	 */
+	public function reorder( Actor $actor, array $uids ): array {
+		$fields = $this->plugin->entities()->get( 'custom_fields' );
+		$repo   = $this->plugin->service( 'custom_fields' )->repository();
+		$uids   = array_values( array_unique( array_map( 'strval', $uids ) ) );
+		$rows   = array();
+		foreach ( $uids as $uid ) {
+			$row = $repo->find_by_uid( $uid );
+			if ( ! $row || ! empty( $row['deleted_at'] ) ) {
+				throw ActionError::not_found();
+			}
+			if ( ! $this->plugin->policy()->can( $actor, 'update', $fields, $row ) ) {
+				throw ActionError::forbidden();
+			}
+			if ( $rows && (string) $rows[0]['entity'] !== (string) $row['entity'] ) {
+				throw ActionError::validation( __( 'Fields can only be put in order with others on the same kind of record.', 'cliezoo' ) );
+			}
+			$rows[] = $row;
+		}
+		$places = array_map( static fn( array $row ): int => (int) $row['position'], $rows );
+		sort( $places );
+		// Fields made together may share a place; spread them out so the
+		// order asked for is the order kept.
+		foreach ( $places as $at => $place ) {
+			if ( $at > 0 && $place <= $places[ $at - 1 ] ) {
+				$places[ $at ] = $places[ $at - 1 ] + 1;
+			}
+		}
+		foreach ( $rows as $at => $row ) {
+			if ( (int) $row['position'] !== $places[ $at ] ) {
+				$repo->update( (int) $row['id'], array( 'position' => $places[ $at ] ) );
+			}
+		}
+		$this->flush();
+		$out = array();
+		foreach ( $uids as $uid ) {
+			$row = $repo->find_by_uid( $uid );
+			if ( $row ) {
+				$out[] = array(
+					'uid'      => (string) $row['uid'],
+					'position' => (int) $row['position'],
+				);
+			}
+		}
+		return $out;
+	}
+
+	/**
 	 * Clears definition caches.
 	 *
 	 * @return void
@@ -250,7 +308,11 @@ final class CustomFields {
 				continue;
 			}
 			if ( ! $present ) {
-				if ( null === $row && ! empty( $definition['required'] ) && '' === (string) $definition['default_value'] ) {
+				// "Required" asks a person filling the record in. A record the
+				// workspace makes itself — a lead from a website form or the
+				// intake key, a client from a form answer or a paid booking —
+				// has nobody to ask, and refusing it lost what was sent.
+				if ( null === $row && ! empty( $definition['required'] ) && '' === (string) $definition['default_value'] && ! $actor->is_system() ) {
 					$errors[ 'custom.' . $key ] = __( 'This field is required.', 'cliezoo' );
 				}
 				continue;
@@ -281,6 +343,36 @@ final class CustomFields {
 		if ( $errors ) {
 			throw ActionError::validation( __( 'Some fields are not valid.', 'cliezoo' ), $errors );
 		}
+	}
+
+	/**
+	 * The defaults a new record starts with: each field that applies to it,
+	 * was not given a value, and has a default that is a value of its type.
+	 *
+	 * @param Entity               $entity Entity.
+	 * @param array<string, mixed> $row    The record just made.
+	 * @param array<string, mixed> $input  What it was made from.
+	 * @return array<string, mixed> Values keyed by field key.
+	 */
+	public function defaults_for( Entity $entity, array $row, array $input ): array {
+		$given = isset( $input['custom'] ) && is_array( $input['custom'] ) ? $input['custom'] : array();
+		$out   = array();
+		foreach ( $this->definitions( $entity->name ) as $key => $definition ) {
+			$default = (string) ( $definition['default_value'] ?? '' );
+			if ( '' === $default || array_key_exists( $key, $given ) || ! $this->applies( $definition, $row, $input ) ) {
+				continue;
+			}
+			try {
+				$type = (array) $this->types()->get( (string) $definition['type'] );
+				call_user_func( $type['normalize'], $default, $definition );
+			} catch ( ActionError $not_one ) {
+				// A default its own type would refuse is not put on anything.
+				unset( $not_one );
+				continue;
+			}
+			$out[ $key ] = $default;
+		}
+		return $out;
 	}
 
 	/**
@@ -385,11 +477,12 @@ final class CustomFields {
 		foreach ( $definitions as $key => $definition ) {
 			$by_id[ (int) $definition['id'] ] = $key;
 		}
-		$table = esc_sql( $this->plugin->entities()->get( 'custom_field_values' )->table() );
+		$table = $this->plugin->entities()->get( 'custom_field_values' )->table();
 		$in    = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
-		$rows  = (array) $wpdb->get_results( $wpdb->prepare( "SELECT object_id, field_id, value_text, value_number, value_date FROM {$table} WHERE object_type = %s AND object_id IN ({$in})", array_merge( array( $entity->name ), $ids ) ), ARRAY_A );
-		$out   = array();
-		$refs  = array();
+		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
+		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT object_id, field_id, value_text, value_number, value_date FROM {$table} WHERE object_type = %s AND object_id IN ({$in})", array_merge( array( $entity->name ), $ids ) ), ARRAY_A );
+		$out  = array();
+		$refs = array();
 		foreach ( $rows as $row ) {
 			$key = $by_id[ (int) $row['field_id'] ] ?? null;
 			if ( null === $key ) {
@@ -522,6 +615,12 @@ final class CustomFields {
 		global $wpdb;
 		$definition = $this->definitions( $entity )[ $key ] ?? null;
 		if ( ! $definition ) {
+			return null;
+		}
+		// A field kept from clients is not one they filter by: narrowing a
+		// list by its value told them the value, one guess at a time
+		// (E-0125). To them it is no field at all.
+		if ( empty( $definition['visible_to_clients'] ) && $this->plugin->actor()->is_client() ) {
 			return null;
 		}
 		$type   = (array) $this->types()->get( (string) $definition['type'] );

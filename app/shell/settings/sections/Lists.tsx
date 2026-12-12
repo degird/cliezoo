@@ -3,12 +3,13 @@
  * types and sources — rename, recolour, reorder, add and remove (records
  * using a removed value move to another one).
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { __, sprintf } from '@wordpress/i18n';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { api, useQuery, useQueryClient } from '@cliezoo/data';
 import {
 	Button,
+	Checkbox,
 	Dialog,
 	EmptyState,
 	ErrorState,
@@ -17,6 +18,7 @@ import {
 	Skeleton,
 	TextField,
 	toast,
+	useListFocus,
 } from '@cliezoo/ui';
 
 interface TermValue {
@@ -26,6 +28,8 @@ interface TermValue {
 	color: string | null;
 	is_default: boolean;
 	position: number;
+	/** The parent values it belongs to (a sub-type's types); empty is all. */
+	for?: string[];
 }
 
 type Lists = Record< string, { label: string; values: TermValue[] } >;
@@ -39,6 +43,8 @@ export default function EditableLists() {
 	const [ removing, setRemoving ] = useState< TermValue | null >( null );
 	const [ replacement, setReplacement ] = useState( '' );
 	const [ busy, setBusy ] = useState( false );
+	const rows = useListFocus< HTMLUListElement >();
+	const addButton = useRef< HTMLButtonElement >( null );
 
 	const lists = useQuery( {
 		queryKey: [ 'lists' ],
@@ -53,10 +59,12 @@ export default function EditableLists() {
 		setBusy( true );
 		try {
 			await fn();
-			refresh();
+			await refresh();
 			toast.success( message );
+			return true;
 		} catch ( error ) {
 			toast.error( ( error as Error ).message );
+			return false;
 		} finally {
 			setBusy( false );
 		}
@@ -68,10 +76,18 @@ export default function EditableLists() {
 				await api.post( '/taxonomy_terms', {
 					list: current,
 					label,
-					value: label
-						.toLowerCase()
-						.replace( /[^a-z0-9]+/g, '_' )
-						.slice( 0, 60 ),
+					// A label in a script the slug cannot spell (Arabic,
+					// Japanese…) left "_", and the second such value
+					// clashed with the first.
+					value:
+						label
+							.toLowerCase()
+							.normalize( 'NFKD' )
+							.replace( /[̀-ͯ]/g, '' )
+							.replace( /[^a-z0-9]+/g, '_' )
+							.replace( /^_+|_+$/g, '' )
+							.slice( 0, 60 ) ||
+						`value_${ Date.now().toString( 36 ) }`,
 					color,
 					position: values.length,
 				} );
@@ -81,7 +97,7 @@ export default function EditableLists() {
 			__( 'Value added.', 'cliezoo' )
 		);
 
-	const move = ( term: TermValue, delta: number ) => {
+	const move = async ( term: TermValue, delta: number ) => {
 		const order = values.map( ( v ) => v.uid );
 		const index = order.indexOf( term.uid );
 		const target = index + delta;
@@ -92,7 +108,7 @@ export default function EditableLists() {
 			order[ target ],
 			order[ index ],
 		];
-		run(
+		const done = await run(
 			() =>
 				api.post( `/lists/${ current }/order`, {
 					list: current,
@@ -100,6 +116,15 @@ export default function EditableLists() {
 				} ),
 			__( 'Order saved.', 'cliezoo' )
 		);
+		// Said, and the same button found again, once the new order is in.
+		if ( done ) {
+			rows.moved(
+				target,
+				delta < 0 ? 'up' : 'down',
+				term.label,
+				order.length
+			);
+		}
 	};
 
 	if ( lists.isPending ) {
@@ -138,6 +163,7 @@ export default function EditableLists() {
 					onSelectionChange={ ( key ) => setList( String( key ) ) }
 				/>
 				<Button
+					ref={ addButton }
 					className="ms-auto"
 					variant="primary"
 					icon={ <Plus size={ 14 } aria-hidden="true" /> }
@@ -146,10 +172,14 @@ export default function EditableLists() {
 					{ __( 'Add value', 'cliezoo' ) }
 				</Button>
 			</div>
-			<ul className="divide-y divide-line rounded-lg border border-line bg-raised">
+			<ul
+				ref={ rows.ref }
+				className="divide-y divide-line rounded-lg border border-line bg-raised"
+			>
 				{ values.map( ( term, index ) => (
 					<li
 						key={ term.uid }
+						data-row={ index }
 						className="flex flex-wrap items-center gap-3 px-4 py-2.5"
 					>
 						<span
@@ -161,7 +191,11 @@ export default function EditableLists() {
 						/>
 						<TextField
 							key={ term.uid + term.label }
-							aria-label={ __( 'Label', 'cliezoo' ) }
+							aria-label={ sprintf(
+								/* translators: %s: value label. */
+								__( 'Label of %s', 'cliezoo' ),
+								term.label
+							) }
 							className="min-w-40 flex-1"
 							defaultValue={ term.label }
 							onBlur={ ( event ) => {
@@ -182,7 +216,11 @@ export default function EditableLists() {
 						/>
 						<TextField
 							key={ term.uid + String( term.color ) }
-							aria-label={ __( 'Colour', 'cliezoo' ) }
+							aria-label={ sprintf(
+								/* translators: %s: value label. */
+								__( 'Colour of %s', 'cliezoo' ),
+								term.label
+							) }
 							className="w-24"
 							type="color"
 							defaultValue={ term.color ?? '#0458fb' }
@@ -205,18 +243,85 @@ export default function EditableLists() {
 								}
 							} }
 						/>
+						{ /* A sub-type can belong to some task types
+						     only (C-0328); none ticked is every type. */ }
+						{ 'task_subtype' === current && (
+							<span
+								role="group"
+								aria-label={ sprintf(
+									/* translators: %s: value label. */
+									__( 'Types %s belongs to', 'cliezoo' ),
+									term.label
+								) }
+								className="flex basis-full flex-wrap gap-3 ps-6 text-xs"
+							>
+								{ ( lists.data?.task_type?.values ?? [] ).map(
+									( type ) => {
+										const chosen = term.for ?? [];
+										return (
+											<Checkbox
+												key={ type.value }
+												isSelected={ chosen.includes(
+													type.value
+												) }
+												onChange={ ( on: boolean ) =>
+													run(
+														() =>
+															api.patch(
+																`/taxonomy_terms/${ term.uid }`,
+																{
+																	meta: {
+																		for: on
+																			? [
+																					...chosen,
+																					type.value,
+																				]
+																			: chosen.filter(
+																					(
+																						one
+																					) =>
+																						one !==
+																						type.value
+																				),
+																	},
+																}
+															),
+														__(
+															'Saved.',
+															'cliezoo'
+														)
+													)
+												}
+											>
+												{ type.label }
+											</Checkbox>
+										);
+									}
+								) }
+							</span>
+						) }
 						<IconButton
 							size="sm"
-							label={ __( 'Move up', 'cliezoo' ) }
+							label={ sprintf(
+								/* translators: %s: value label. */
+								__( 'Move %s up', 'cliezoo' ),
+								term.label
+							) }
 							tooltip={ false }
+							data-focus="up"
 							icon={ <ArrowUp size={ 14 } aria-hidden="true" /> }
 							isDisabled={ index === 0 }
 							onPress={ () => move( term, -1 ) }
 						/>
 						<IconButton
 							size="sm"
-							label={ __( 'Move down', 'cliezoo' ) }
+							label={ sprintf(
+								/* translators: %s: value label. */
+								__( 'Move %s down', 'cliezoo' ),
+								term.label
+							) }
 							tooltip={ false }
+							data-focus="down"
 							icon={
 								<ArrowDown size={ 14 } aria-hidden="true" />
 							}
@@ -225,7 +330,11 @@ export default function EditableLists() {
 						/>
 						<IconButton
 							size="sm"
-							label={ __( 'Remove value', 'cliezoo' ) }
+							label={ sprintf(
+								/* translators: %s: value label. */
+								__( 'Remove %s', 'cliezoo' ),
+								term.label
+							) }
 							icon={ <Trash2 size={ 14 } aria-hidden="true" /> }
 							isDisabled={ values.length < 2 }
 							onPress={ () => {
@@ -239,6 +348,7 @@ export default function EditableLists() {
 					</li>
 				) ) }
 			</ul>
+			{ rows.status }
 
 			<Dialog
 				isOpen={ adding }
@@ -292,6 +402,9 @@ export default function EditableLists() {
 							const term = removing;
 							setRemoving( null );
 							if ( term ) {
+								const at = values.findIndex(
+									( v ) => v.uid === term.uid
+								);
 								run(
 									() =>
 										api.post(
@@ -302,7 +415,19 @@ export default function EditableLists() {
 											}
 										),
 									__( 'Value removed.', 'cliezoo' )
-								);
+								).then( ( done ) => {
+									// Once it is gone: on the value that took its place.
+									if ( done ) {
+										rows.removed(
+											at < values.length - 1
+												? at
+												: at - 1,
+											term.label,
+											() => addButton.current,
+											values.length - 1
+										);
+									}
+								} );
 							}
 						} }
 					>

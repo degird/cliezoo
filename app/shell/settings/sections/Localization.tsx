@@ -2,10 +2,18 @@
  * Settings → Localization: time zone, currency, number and date formats,
  * week and fiscal year, working days and holidays.
  */
+import { useRef } from 'react';
 import { __, sprintf } from '@wordpress/i18n';
 import { Plus, Trash2 } from 'lucide-react';
 import { getBoot } from '@cliezoo/data';
-import { Button, Checkbox, IconButton, Select, TextField } from '@cliezoo/ui';
+import {
+	Button,
+	Checkbox,
+	IconButton,
+	Select,
+	TextField,
+	useListFocus,
+} from '@cliezoo/ui';
 import { Fieldset, SettingsForm, useSettings } from '../useSettings';
 
 interface Holiday {
@@ -83,6 +91,8 @@ export default function Localization() {
 	const v = s.values;
 	const days = ( v.working_days as number[] ) ?? [];
 	const holidays = ( v.holidays as Holiday[] ) ?? [];
+	const list = useListFocus< HTMLUListElement >();
+	const adding = useRef< HTMLButtonElement >( null );
 	const select = (
 		key: string,
 		label: string,
@@ -103,6 +113,23 @@ export default function Localization() {
 	);
 	return (
 		<SettingsForm state={ s }>
+			{ ( getBoot().workspace?.languages ?? [] ).length > 1 && (
+				<Fieldset title={ __( 'Language', 'cliezoo' ) }>
+					{ select(
+						'language',
+						__( 'The workspace’s language', 'cliezoo' ),
+						[
+							{
+								id: '',
+								label: __( 'The site’s language', 'cliezoo' ),
+							},
+							...( getBoot().workspace?.languages ?? [] ).map(
+								( code ) => ( { id: code, label: code } )
+							),
+						]
+					) }
+				</Fieldset>
+			) }
 			<Fieldset title={ __( 'Time zone and currency', 'cliezoo' ) }>
 				{ select(
 					'timezone',
@@ -231,6 +258,11 @@ export default function Localization() {
 							<Checkbox
 								key={ d }
 								isSelected={ days.includes( d ) }
+								// The last one stays: a week with no working day counts
+								// nothing (E-0117).
+								isDisabled={
+									days.includes( d ) && 1 === days.length
+								}
 								onChange={ ( on ) =>
 									s.set(
 										'working_days',
@@ -252,11 +284,11 @@ export default function Localization() {
 				</h2>
 				<p className="mt-1 text-sm text-muted">
 					{ __(
-						'Due dates and reminders skip these days.',
+						'A delivery date counted in working days skips these days, as it skips the days off above.',
 						'cliezoo'
 					) }
 				</p>
-				<ul className="mt-4 space-y-2">
+				<ul ref={ list.ref } className="mt-4 space-y-2">
 					{ holidays.map( ( holiday, index ) => {
 						const update = ( change: Partial< Holiday > ) =>
 							s.set(
@@ -265,9 +297,17 @@ export default function Localization() {
 									i === index ? { ...h, ...change } : h
 								)
 							);
+						const called =
+							( holiday.name ?? '' ).trim() ||
+							sprintf(
+								/* translators: %d: a holiday's place in the list. */
+								__( 'Holiday %d', 'cliezoo' ),
+								index + 1
+							);
 						return (
 							<li
 								key={ index }
+								data-row={ index }
 								className="grid items-end gap-2 sm:grid-cols-[10rem_1fr_auto_auto]"
 							>
 								<TextField
@@ -291,7 +331,11 @@ export default function Localization() {
 									{ __( 'Every year', 'cliezoo' ) }
 								</Checkbox>
 								<IconButton
-									label={ __( 'Remove holiday', 'cliezoo' ) }
+									label={ sprintf(
+										/* translators: %s: a holiday's name. */
+										__( 'Remove %s', 'cliezoo' ),
+										called
+									) }
 									tooltip={ false }
 									icon={
 										<Trash2
@@ -299,20 +343,30 @@ export default function Localization() {
 											aria-hidden="true"
 										/>
 									}
-									onPress={ () =>
+									onPress={ () => {
+										// None left: on adding one.
+										list.removed(
+											index < holidays.length - 1
+												? index
+												: index - 1,
+											called,
+											() => adding.current
+										);
 										s.set(
 											'holidays',
 											holidays.filter(
 												( _, i ) => i !== index
 											)
-										)
-									}
+										);
+									} }
 								/>
 							</li>
 						);
 					} ) }
 				</ul>
+				{ list.status }
 				<Button
+					ref={ adding }
 					className="mt-3"
 					size="sm"
 					icon={ <Plus size={ 14 } aria-hidden="true" /> }

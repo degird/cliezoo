@@ -22,6 +22,7 @@ import {
 	Spinner,
 	TextField,
 	toast,
+	ProBadgeSlot,
 } from '@cliezoo/ui';
 import { COUNTRIES, countryName } from '../settings/countries';
 import {
@@ -29,6 +30,7 @@ import {
 	INDUSTRIES,
 	industryName,
 } from '../settings/industries';
+import { SetupPayments } from './SetupPayments';
 
 interface SetupState {
 	completed: boolean;
@@ -184,7 +186,7 @@ export default function Setup() {
 					<Select
 						label={ __( 'What do you do?', 'cliezoo' ) }
 						description={ __(
-							'Optional. We add folders that suit it; you can change them all later.',
+							'Optional. We add project categories and folders that suit it; you can change them all later.',
 							'cliezoo'
 						) }
 						items={ INDUSTRIES.map( ( id ) => ( {
@@ -237,7 +239,7 @@ export default function Setup() {
 				<div className="space-y-4">
 					<p className="text-sm text-muted">
 						{ __(
-							'Invitations, reminders and notifications all go out as email. Send yourself a test to be sure it arrives.',
+							'Invitations, reminders and anything you send a client all go out as email. Send yourself a test to be sure it arrives.',
 							'cliezoo'
 						) }
 					</p>
@@ -283,6 +285,11 @@ export default function Setup() {
 					) }
 				</div>
 			),
+			next: () => setStep( ( current ) => current + 1 ),
+		},
+		{
+			title: __( 'How will clients pay you?', 'cliezoo' ),
+			body: <SetupPayments />,
 			next: () => setStep( ( current ) => current + 1 ),
 		},
 		{
@@ -369,6 +376,7 @@ export default function Setup() {
 			</h1>
 			<div className="mt-6">{ current.body }</div>
 			<div className="mt-4">
+				<ProBadgeSlot id="setup.wizard" />
 			</div>
 			<div className="mt-8 flex items-center gap-2">
 				{ step > 0 && (

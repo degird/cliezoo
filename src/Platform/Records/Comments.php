@@ -70,6 +70,101 @@ final class Comments {
 	}
 
 	/**
+	 * Where on a file a comment was put, and nothing else: a spot on a
+	 * picture (fractions of it), a page, a moment or stretch of a recording,
+	 * the version it was said about, and something drawn (an add-on's
+	 * markup). It was kept as sent — a spot off the picture, a moment before
+	 * the start, and anything else anybody cared to send along with it.
+	 *
+	 * @param mixed $anchor What was sent.
+	 * @return array<string, mixed>|null
+	 * @throws ActionError When it is not a place.
+	 */
+	public static function anchor( $anchor ): ?array {
+		if ( null === $anchor || array() === $anchor ) {
+			return null;
+		}
+		$wrong = static fn(): ActionError => ActionError::validation( __( 'That is not a place on this file.', 'cliezoo' ), array( 'anchor' => __( 'A spot is between 0 and 1 across and down, a page from 1, a moment from 0.', 'cliezoo' ) ) );
+		if ( ! is_array( $anchor ) ) {
+			throw $wrong();
+		}
+		$fraction = static fn( $value ): bool => is_numeric( $value ) && (float) $value >= 0 && (float) $value <= 1;
+		$out      = array();
+		foreach ( array( 'x', 'y' ) as $key ) {
+			if ( array_key_exists( $key, $anchor ) ) {
+				if ( ! $fraction( $anchor[ $key ] ) ) {
+					throw $wrong();
+				}
+				$out[ $key ] = (float) $anchor[ $key ];
+			}
+		}
+		foreach ( array( 'page', 'v' ) as $key ) {
+			if ( array_key_exists( $key, $anchor ) ) {
+				if ( ! is_numeric( $anchor[ $key ] ) || (int) $anchor[ $key ] < 1 ) {
+					throw $wrong();
+				}
+				$out[ $key ] = (int) $anchor[ $key ];
+			}
+		}
+		foreach ( array( 't', 't2' ) as $key ) {
+			if ( array_key_exists( $key, $anchor ) ) {
+				if ( ! is_numeric( $anchor[ $key ] ) || (float) $anchor[ $key ] < 0 ) {
+					throw $wrong();
+				}
+				$out[ $key ] = (float) $anchor[ $key ];
+			}
+		}
+		// Where in words: the block of a doc or document it is about, a
+		// suggestion's words before and after, and who asked (a client's
+		// question on a document).
+		foreach (
+			array(
+				'block' => 100,
+				'kind'  => 40,
+				'was'   => 20000,
+				'now'   => 20000,
+				'from'  => 20,
+				'name'  => 190,
+			) as $key => $most
+		) {
+			if ( array_key_exists( $key, $anchor ) ) {
+				if ( ! is_scalar( $anchor[ $key ] ) ) {
+					throw $wrong();
+				}
+				$out[ $key ] = mb_substr( (string) $anchor[ $key ], 0, $most );
+			}
+		}
+		if ( isset( $anchor['shape'] ) ) {
+			$shape = (array) $anchor['shape'];
+			if ( ! in_array( (string) ( $shape['type'] ?? '' ), array( 'arrow', 'box', 'pen', 'area' ), true ) ) {
+				throw $wrong();
+			}
+			$points = array();
+			// A point is [x, y] (the markup tools) or { x, y }; kept as sent.
+			foreach ( array_slice( (array) ( $shape['points'] ?? array() ), 0, 2000 ) as $point ) {
+				$point = (array) $point;
+				$pair  = array_is_list( $point );
+				$x     = $pair ? ( $point[0] ?? null ) : ( $point['x'] ?? null );
+				$y     = $pair ? ( $point[1] ?? null ) : ( $point['y'] ?? null );
+				if ( ! $fraction( $x ) || ! $fraction( $y ) ) {
+					throw $wrong();
+				}
+				$points[] = $pair
+					? array( (float) $x, (float) $y )
+					: array(
+						'x' => (float) $x,
+						'y' => (float) $y,
+					);
+			}
+			$out['shape'] = array(
+				'type'   => (string) $shape['type'],
+				'points' => $points,
+			);
+		}
+		return $out ? $out : null;
+	}
+
+	/**
 	 * Writes a comment on a record the actor has already been allowed to see.
 	 *
 	 * @param Actor                $actor  Who is saying it.
@@ -106,7 +201,7 @@ final class Comments {
 			'object_id'   => (int) $row['id'],
 			'body'        => (string) $in['body'],
 			'internal'    => $internal,
-			'anchor'      => $in['anchor'] ?? null,
+			'anchor'      => self::anchor( $in['anchor'] ?? null ),
 		);
 		$columns = $this->plugin->serializer()->to_columns( $service->entity(), $data ) + array(
 			'object_type' => $entity->name,
@@ -206,9 +301,9 @@ final class Comments {
 		 * @param Entity $entity What it was sent on.
 		 */
 		$access = (string) apply_filters( 'cliezoo_comment_file_access', 'inherit', $entity );
-		$table  = esc_sql( $this->plugin->entities()->get( 'files' )->table() );
+		$table  = $this->plugin->entities()->get( 'files' )->table();
 		$in     = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- Table from code; the IN list is built from placeholders.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table from code; the IN list is built from placeholders.
 		$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET access = %s WHERE id IN ({$in}) AND access = 'internal'", array_merge( array( $access ), $ids ) ) );
 	}
 
@@ -224,9 +319,9 @@ final class Comments {
 	 */
 	private function keep_with_team( array $ids ): void {
 		global $wpdb;
-		$table = esc_sql( $this->plugin->entities()->get( 'files' )->table() );
+		$table = $this->plugin->entities()->get( 'files' )->table();
 		$in    = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Table from code; the IN list is built from placeholders.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table from code; the IN list is built from placeholders.
 		$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET access = 'internal' WHERE id IN ({$in})", $ids ) );
 	}
 
@@ -648,7 +743,7 @@ final class Comments {
 	 */
 	private function replies( array $ids, Actor $actor ): array {
 		global $wpdb;
-		$table  = esc_sql( $this->plugin->entities()->get( 'comments' )->table() );
+		$table  = $this->plugin->entities()->get( 'comments' )->table();
 		$in     = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
 		$hidden = $actor->is_client() ? ' AND internal = 0' : '';
 		$held   = $this->plugin->entities()->get( 'comments' )->has_column( 'send_at' ) ? ' AND send_at IS NULL' : '';

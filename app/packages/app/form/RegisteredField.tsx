@@ -2,7 +2,7 @@
  * Field types added through `registerFieldType()` (Blueprint §11.4), drawn
  * where every other field is: in forms (FieldInput) and in list cells.
  *
- * Add-ons register a type's `display` and `edit`
+ * Cliezoo Pro and add-ons register a type's `display` and `edit`
  * components; the app supplies the label, the help text and the error
  * around them, so a registered field is labelled and announced like a
  * built-in one without each add-on getting that right on its own.

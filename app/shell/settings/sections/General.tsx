@@ -1,6 +1,6 @@
 /**
  * Settings → General: workspace name and ID, industry, company size,
- * contact details and the Powered-by credit.
+ * contact details, the Powered-by credit and PRO badges.
  */
 import { __ } from '@wordpress/i18n';
 import { copyText } from '../../../packages/app/copy';
@@ -35,16 +35,18 @@ export default function General() {
 					isRequired
 					errorMessage={ s.errors.name }
 				/>
-				<TextField
-					label={ __( 'Workspace ID', 'cliezoo' ) }
-					description={ __(
-						'Fixed for this workspace. Support may ask for it.',
-						'cliezoo'
-					) }
-					value={ s.info.id ?? '' }
-					isReadOnly
-				/>
-				<div className="flex items-end">
+				{ /* The copy button belongs with the ID, in the same cell, not
+				     in a grid cell of its own under the workspace name. */ }
+				<div className="space-y-2">
+					<TextField
+						label={ __( 'Workspace ID', 'cliezoo' ) }
+						description={ __(
+							'Fixed for this workspace. Support may ask for it.',
+							'cliezoo'
+						) }
+						value={ s.info.id ?? '' }
+						isReadOnly
+					/>
 					<Button
 						variant="secondary"
 						size="sm"

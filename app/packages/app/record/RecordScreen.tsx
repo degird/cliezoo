@@ -35,7 +35,7 @@ export interface RecordScreenProps {
 	onRetry?: () => void;
 	title: string;
 	/** Avatar text and colour, when the record has a face. */
-	avatar?: { name: string; src?: string; color?: string };
+	avatar?: { name: string; initials?: string; src?: string; color?: string };
 	/** Short facts under the title: code, email, local time. */
 	meta?: ReactNode;
 	/** Buttons in the header. */
@@ -199,6 +199,7 @@ export function RecordScreen( {
 						<span className="flex items-center gap-2.5">
 							<Avatar
 								name={ avatar.name }
+								initials={ avatar.initials }
 								src={ avatar.src }
 								color={ avatar.color }
 								size="lg"
@@ -247,7 +248,10 @@ export function RecordScreen( {
 				</TabList>
 			</PageHeader>
 
-			<div className="mx-auto grid w-full max-w-7xl gap-6 px-4 py-5 sm:px-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+			{ /* One column of the screen's width below lg: left to the
+			     implicit auto column, the widest card in the side panel
+			     widened the whole page past a phone's edge. */ }
+			<div className="mx-auto grid w-full max-w-7xl grid-cols-1 gap-6 px-4 py-5 sm:px-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
 				<div className="min-w-0">
 					<TabPanel id="overview">{ overview }</TabPanel>
 					{ tabs.map( ( item ) => {

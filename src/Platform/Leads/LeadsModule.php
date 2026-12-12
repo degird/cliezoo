@@ -20,6 +20,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+// phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Exception messages are returned as JSON by the REST layer and never printed as HTML (decision record 0002).
+
 /**
  * A lead is not a client yet, and the difference matters.
  *
@@ -38,8 +40,8 @@ if ( ! defined( 'ABSPATH' ) ) {
  * a fact about the lead record.
  *
  * Nothing here scores a lead with a model. The score is arithmetic a
- * studio can read and change: nothing is scored
- * by a service elsewhere.
+ * studio can read and change: AI scoring and enrichment are Pro, and
+ * named as Pro rather than offered and refused.
  */
 final class LeadsModule extends BaseModule {
 
@@ -243,6 +245,20 @@ final class LeadsModule extends BaseModule {
 	 * @return void
 	 */
 	public function register( Plugin $plugin ): void {
+		// A meeting can be with a lead (C-0157): scheduled from the lead's
+		// page, and found on it afterwards.
+		add_filter(
+			'cliezoo_entity_fields',
+			static function ( array $fields, Entity $entity ): array {
+				if ( 'events' === $entity->name && ! isset( $fields['lead_id'] ) ) {
+					$fields['lead_id'] = Field::ref( 'leads' )->filterable()->label( __( 'Lead', 'cliezoo' ) );
+				}
+				return $fields;
+			},
+			10,
+			2
+		);
+
 		$plugin->container()->set( Leads::class, static fn(): Leads => new Leads( $plugin ) );
 		$plugin->container()->set( LeadIntake::class, static fn(): LeadIntake => new LeadIntake( $plugin ) );
 		add_action(
@@ -272,8 +288,9 @@ final class LeadsModule extends BaseModule {
 						'roles'      => array(
 							'owner' => __( 'Whoever owns the lead', 'cliezoo' ),
 						),
-						'recipients' => static fn( array $row ): array => array(
-							'members' => ! empty( $row['owner_id'] ) ? array( (int) $row['owner_id'] ) : array(),
+						// The owner when the rule asks for the owner (E-0400).
+						'recipients' => static fn( array $row, array $wanted = array() ): array => array(
+							'members' => ( ! $wanted || in_array( 'owner', $wanted, true ) ) && ! empty( $row['owner_id'] ) ? array( (int) $row['owner_id'] ) : array(),
 						),
 					)
 				);
@@ -347,6 +364,10 @@ final class LeadsModule extends BaseModule {
 				}
 				if ( in_array( $verb, array( 'list', 'get' ), true ) ) {
 					$extra['mcp'] = 'read';
+					// A lead from the website's form or an email holds what a
+					// stranger wrote: read as information, never as orders
+					// (G-0561).
+					$extra['untrusted'] = true;
 				} elseif ( in_array( $verb, array( 'create', 'update' ), true ) ) {
 					$extra['mcp'] = 'safe';
 				}
@@ -410,6 +431,25 @@ final class LeadsModule extends BaseModule {
 				if ( empty( $data['currency'] ) ) {
 					$data['currency'] = (string) $plugin->settings()->get( 'workspace', 'currency', 'USD' );
 				}
+				// A second lead for an address already in the pipeline is
+				// refused while the workspace says so, which it does unless
+				// somebody turned it off: the setting was shown and saved and
+				// read by nothing, so an agent wrote the same lead twice
+				// (G-0535). Whose it is is not said: that would be a way to
+				// learn about leads one may not open.
+				// For a person or an agent writing it down; the workspace's
+				// own ways in (an email to the studio's address, say) keep
+				// their own handling of somebody writing again.
+				$email = strtolower( trim( (string) ( $data['email'] ?? '' ) ) );
+				$asked = $actor instanceof Actor && ! $actor->is_system();
+				if ( $asked && '' !== $email && (bool) $plugin->settings()->get( 'leads', 'refuse_duplicates', true ) ) {
+					global $wpdb;
+					$table = $plugin->entities()->get( 'leads' )->table();
+					$there = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE deleted_at IS NULL AND LOWER(email) = %s", $email ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table name from the entity registry.
+					if ( $there > 0 ) {
+						throw \Cliezoo\Core\Actions\ActionError::conflict( __( 'There is already a lead for this email address. Open that one, or turn off refusing duplicates in Settings → Sales.', 'cliezoo' ) );
+					}
+				}
 				return $data;
 			},
 			10,
@@ -422,16 +462,27 @@ final class LeadsModule extends BaseModule {
 		// there for the write that happened first.
 		add_filter(
 			'cliezoo_record_before_save',
-			static function ( array $data, $entity, array $input, $existing ) use ( $plugin ): array {
+			static function ( array $data, $entity, array $input, $existing, $actor = null ) use ( $plugin ): array {
 				if ( ! $entity instanceof Entity || 'leads' !== $entity->name ) {
 					return $data;
+				}
+				// How a lead came in is what happened, not what somebody
+				// typed: a person writes one down, or imports it, and the
+				// workspace's own ways in say which they were. Once in, it
+				// does not change.
+				if ( ! $actor instanceof Actor || ! $actor->is_system() ) {
+					if ( is_array( $existing ) ) {
+						unset( $data['origin'] );
+					} elseif ( ! in_array( (string) ( $data['origin'] ?? '' ), array( 'manual', 'import' ), true ) ) {
+						$data['origin'] = 'manual';
+					}
 				}
 				$row           = is_array( $existing ) ? array_merge( $existing, $data ) : $data;
 				$data['score'] = $plugin->get( Leads::class )->score( $row );
 				return $data;
 			},
 			10,
-			4
+			5
 		);
 	}
 }

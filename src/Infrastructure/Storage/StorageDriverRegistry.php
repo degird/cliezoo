@@ -14,7 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /**
- * The StorageDriverRegistry (Blueprint §19.1). Add-ons may add external drivers
+ * The StorageDriverRegistry (Blueprint §19.1). Pro adds external drivers
  * through `cliezoo_register_storage_drivers`.
  */
 final class StorageDriverRegistry {

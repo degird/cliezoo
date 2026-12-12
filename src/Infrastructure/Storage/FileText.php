@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * a PDF's text layer (compressed streams, object streams and the fonts'
  * ToUnicode maps, which is how browsers and office programs write PDFs),
  * and the XML inside Word, Excel and PowerPoint files. A scan or a photo
- * has no text layer; reading those needs OCR, which is not done here.
+ * has no text layer; reading those needs OCR, which Pro does with AI.
  */
 final class FileText {
 

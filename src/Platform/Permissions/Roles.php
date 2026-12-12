@@ -17,7 +17,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * The permission matrix (cliezoo.md §6.31) and the built-in role presets.
  *
  * Record areas carry a scope: none | own | team | all. Toggles are booleans.
- * Custom roles (from add-ons) add matrices through the `cliezoo_role_matrices` filter.
+ * Custom roles (Pro) add matrices through the `cliezoo_role_matrices` filter.
  */
 final class Roles {
 
@@ -58,19 +58,27 @@ final class Roles {
 	 * @return array<string, string>
 	 */
 	public static function labels(): array {
-		return array(
-			'owner'           => __( 'Owner', 'cliezoo' ),
-			'admin'           => __( 'Admin', 'cliezoo' ),
-			'member'          => __( 'Member', 'cliezoo' ),
-			'project_manager' => __( 'Project Manager', 'cliezoo' ),
-			'sales'           => __( 'Sales', 'cliezoo' ),
-			'finance'         => __( 'Finance', 'cliezoo' ),
-			'contractor'      => __( 'Contractor', 'cliezoo' ),
-			'readonly'        => __( 'Read-only', 'cliezoo' ),
-			'ai_agent'        => __( 'AI Agent', 'cliezoo' ),
-			'client_admin'    => __( 'Client Admin', 'cliezoo' ),
-			'client_member'   => __( 'Client Member', 'cliezoo' ),
-			'client_viewer'   => __( 'Client Viewer', 'cliezoo' ),
+		/**
+		 * Filters the roles' names (Pro's custom roles add theirs).
+		 *
+		 * @param array<string, string> $labels Role key => name.
+		 */
+		return (array) apply_filters(
+			'cliezoo_role_labels',
+			array(
+				'owner'           => __( 'Owner', 'cliezoo' ),
+				'admin'           => __( 'Admin', 'cliezoo' ),
+				'member'          => __( 'Member', 'cliezoo' ),
+				'project_manager' => __( 'Project Manager', 'cliezoo' ),
+				'sales'           => __( 'Sales', 'cliezoo' ),
+				'finance'         => __( 'Finance', 'cliezoo' ),
+				'contractor'      => __( 'Contractor', 'cliezoo' ),
+				'readonly'        => __( 'Read-only', 'cliezoo' ),
+				'ai_agent'        => __( 'AI Agent', 'cliezoo' ),
+				'client_admin'    => __( 'Client Admin', 'cliezoo' ),
+				'client_member'   => __( 'Client Member', 'cliezoo' ),
+				'client_viewer'   => __( 'Client Viewer', 'cliezoo' ),
+			)
 		);
 	}
 
@@ -81,6 +89,34 @@ final class Roles {
 	 */
 	public static function all_toggles(): array {
 		return array_merge( ...array_values( self::TOGGLES ) );
+	}
+
+	/**
+	 * Whether a role gives nothing beyond what somebody has themselves: no
+	 * toggle they lack, no wider reach in any area, no writing if they
+	 * only read.
+	 *
+	 * @param Actor  $actor Who.
+	 * @param string $role  The role.
+	 * @return bool
+	 */
+	public static function within( Actor $actor, string $role ): bool {
+		if ( $actor->is_owner() ) {
+			return true;
+		}
+		$matrix = self::matrix( $role );
+		$reach  = array( 'none', 'own', 'team', 'all' );
+		foreach ( $matrix['toggles'] as $toggle => $on ) {
+			if ( $on && ! $actor->allows( (string) $toggle ) ) {
+				return false;
+			}
+		}
+		foreach ( $matrix['scopes'] as $area => $scope ) {
+			if ( array_search( $scope, $reach, true ) > array_search( $actor->scope( (string) $area ), $reach, true ) ) {
+				return false;
+			}
+		}
+		return ! $matrix['write'] || $actor->can_write();
 	}
 
 	/**
@@ -228,7 +264,7 @@ final class Roles {
 		);
 
 		/**
-		 * Filters the role matrices (add-on custom roles register here).
+		 * Filters the role matrices (Pro custom roles register here).
 		 *
 		 * @param array $built_in Role key => matrix.
 		 */

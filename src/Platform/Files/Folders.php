@@ -99,6 +99,13 @@ final class Folders {
 			$data['client_id']  = $parent['client_id'] ?? null;
 			$data['project_id'] = $parent['project_id'] ?? null;
 		}
+		// A new folder at the top of a project's files is that project's
+		// client's, as the folders a project starts with are: made with only
+		// the project, it was in nobody's portal.
+		if ( ! $existing && ! $parent && ! empty( $data['project_id'] ) && empty( $data['client_id'] ) && $this->plugin->entities()->has( 'projects' ) ) {
+			$project           = $this->plugin->service( 'projects' )->repository()->find( (int) $data['project_id'] );
+			$data['client_id'] = ! empty( $project['client_id'] ) ? (int) $project['client_id'] : null;
+		}
 		// A new folder inside another is shared as that one is; its people
 		// follow once it exists (FilesModule, on cliezoo_folders_created).
 		if ( ! $existing && $parent ) {
@@ -416,12 +423,15 @@ final class Folders {
 			$rows = $this->plugin->service( $type )->list( $actor, $query );
 			foreach ( (array) ( $rows['data'] ?? array() ) as $row ) {
 				$out[] = array(
-					'type'       => $type,
-					'kind'       => '' !== $entity->label ? $entity->label : $type,
-					'uid'        => (string) $row['uid'],
-					'label'      => wp_strip_all_tags( (string) ( $row[ $entity->title_field ] ?? '' ) ),
-					'icon'       => $entity->icon,
-					'updated_at' => $row['updated_at'] ?? null,
+					'type'        => $type,
+					'kind'        => '' !== $entity->label ? $entity->label : $type,
+					'uid'         => (string) $row['uid'],
+					'label'       => wp_strip_all_tags( (string) ( $row[ $entity->title_field ] ?? '' ) ),
+					'icon'        => $entity->icon,
+					// A line about it under its name, where it has one: a doc
+					// is described for the folder view (D-0172).
+					'description' => mb_substr( trim( wp_strip_all_tags( (string) ( $row['description'] ?? '' ) ) ), 0, 160 ),
+					'updated_at'  => $row['updated_at'] ?? null,
 				);
 			}
 		}
@@ -470,7 +480,7 @@ final class Folders {
 			if ( '' === $name || $position >= 20 ) {
 				continue;
 			}
-			$key    = $kind . ':' . sanitize_key( $name );
+			$key    = self::default_key( $kind, $name );
 			$column = 'client' === $kind ? 'client_id' : 'project_id';
 			if ( $this->repository()->where(
 				array(
@@ -494,6 +504,24 @@ final class Folders {
 			++$made;
 		}
 		return $made;
+	}
+
+	/**
+	 * What a default folder is remembered by. A short name in plain letters
+	 * keeps the key it always had; anything else is known by a hash of it:
+	 * stripped to a-z, two names in another script were one key and the
+	 * second folder was never made, and a long one overran the column.
+	 *
+	 * @param string $kind client|project.
+	 * @param string $name The folder's name.
+	 * @return string At most 40 characters.
+	 */
+	public static function default_key( string $kind, string $name ): string {
+		$plain = $kind . ':' . sanitize_key( $name );
+		if ( preg_match( '/^[A-Za-z0-9 _\-]+$/', $name ) && strlen( $plain ) <= 40 ) {
+			return $plain;
+		}
+		return $kind . ':h' . substr( md5( mb_strtolower( $name ) ), 0, 24 );
 	}
 
 	/**

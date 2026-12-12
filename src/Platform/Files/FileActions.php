@@ -229,43 +229,6 @@ final class FileActions {
 		);
 
 		$registry->add(
-			Op::make( 'files.request_changes', __( 'Ask for changes to a file', 'cliezoo' ) )
-				->describe( __( 'The other answer to a review: not approved yet, and what to change, said in the file\'s conversation.', 'cliezoo' ) )
-				->input(
-					array(
-						'uid'  => Op::uid(),
-						'note' => Op::str( 5000 ),
-					)
-				)
-				->allow( static fn( Actor $actor ): bool => ! $actor->is_guest() && $actor->can_write() )
-				->run( static fn( Actor $actor, array $in ): array => $files()->request_changes( $actor, (string) $in['uid'], (string) ( $in['note'] ?? '' ) ) )
-				->rest( 'POST', self::FILE . '/changes' )
-		);
-
-		$registry->add(
-			Op::make( 'files.approve', __( 'Approve a file', 'cliezoo' ) )
-				->describe( __( 'Says who approved it and when. Taking it back is a decision too, and both are written down.', 'cliezoo' ) )
-				->input(
-					array(
-						'uid'      => Op::uid(),
-						'approved' => array(
-							'type'    => 'boolean',
-							'default' => true,
-						),
-					)
-				)
-				->allow( static fn( Actor $actor ): bool => ! $actor->is_guest() && $actor->can_write() )
-				->run(
-					static fn( Actor $actor, array $in ): array => $files()->approve(
-						$actor,
-						(string) $in['uid'],
-						! array_key_exists( 'approved', $in ) || (bool) $in['approved']
-					)
-				)
-				->rest( 'POST', self::FILE . '/approve' )
-		);
-
-		$registry->add(
 			Op::make( 'files.lock', __( 'Lock a file', 'cliezoo' ) )
 				->describe( __( 'A locked file cannot be renamed, moved, trashed or approved until it is unlocked.', 'cliezoo' ) )
 				->input(

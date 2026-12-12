@@ -164,7 +164,12 @@ final class ActivityLog {
 				'from'    => $this->display( $entity, (string) $column, $pair[0] ),
 				'to'      => $this->display( $entity, (string) $column, $pair[1] ),
 				'finance' => $field ? $field->finance : false,
-			);
+			)
+			// What the amounts are in, so the timeline can say money rather
+			// than "Value 150000 → 200000" (E-0200).
+			+ ( $field && 'money' === $field->type && '' !== (string) ( $row['currency'] ?? '' )
+				? array( 'currency' => strtoupper( (string) $row['currency'] ) )
+				: array() );
 		}
 		if ( ! $diff ) {
 			return;
@@ -233,8 +238,33 @@ final class ActivityLog {
 				'changes'           => null === $changes ? null : wp_json_encode( $changes ),
 				'meta'              => $meta ? wp_json_encode( $meta ) : null,
 				'visible_to_client' => $client ? 1 : 0,
-			)
+			),
+			// Nobody reads the entry back here: every record write saves
+			// the query that would.
+			null,
+			false
 		);
+		// What the activity feed hears of, the app's one poll hears of too
+		// (a signature, a comment, a payment written outside a record save).
+		\Cliezoo\Core\App\SyncClock::touch( $entity->name );
+		// The client was last active when something last happened for them
+		// (G-0514): the column was read everywhere and written nowhere.
+		// At most once a minute, and straight to the row, so it records no
+		// activity of its own.
+		if ( $client_id > 0 && $this->plugin->entities()->has( 'clients' ) ) {
+			global $wpdb;
+			$now   = gmdate( 'Y-m-d H:i:s' );
+			$table = $this->plugin->entities()->get( 'clients' )->table();
+			$wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery,PluginCheck.Security.DirectDB.UnescapedDBParameter -- One column on one row, with no history of its own.
+				$wpdb->prepare(
+					// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table from code.
+					"UPDATE {$table} SET last_activity_at = %s WHERE id = %d AND ( last_activity_at IS NULL OR last_activity_at < %s )",
+					$now,
+					$client_id,
+					gmdate( 'Y-m-d H:i:s', time() - MINUTE_IN_SECONDS )
+				)
+			);
+		}
 	}
 
 	/**
@@ -407,10 +437,17 @@ final class ActivityLog {
 		foreach ( $rows as $row ) {
 			$changes = null === $row['changes'] ? null : json_decode( (string) $row['changes'], true );
 			if ( is_array( $changes ) ) {
+				$entity = $this->plugin->entities()->has( (string) $row['object_type'] ) ? $this->plugin->entities()->get( (string) $row['object_type'] ) : null;
 				foreach ( $changes as $key => $change ) {
-					if ( ! empty( $change['finance'] ) && ! $actor->sees_finance() ) {
-						unset( $changes[ $key ] );
-						continue;
+					if ( ! empty( $change['finance'] ) ) {
+						// A money field this person is not shown, whether by
+						// their role's finance access or by its own privacy.
+						$column = $entity ? $entity->column_for_key( (string) $key ) : null;
+						$field  = $column ? $entity->field( $column ) : null;
+						if ( ! $actor->sees_finance() || ( $field && ! $actor->sees_field( $entity, (string) $column, $field ) ) ) {
+							unset( $changes[ $key ] );
+							continue;
+						}
 					}
 					unset( $changes[ $key ]['finance'] );
 				}

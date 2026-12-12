@@ -295,7 +295,9 @@ final class Zip {
 		);
 		header( 'Content-Type: application/zip' );
 		header( 'Content-Length: ' . (string) filesize( $path ) );
-		header( 'Content-Disposition: attachment; filename="' . sanitize_file_name( (string) $folder['name'] ) . '.zip"' );
+		// The same header a single file gets: a plain fallback and the UTF-8
+		// name, so a folder called "Проект" keeps its name (G-0311).
+		header( 'Content-Disposition: ' . \Cliezoo\Infrastructure\Storage\Downloads::disposition( (string) $folder['name'] . '.zip', false ) );
 		header( 'Cache-Control: private, no-store' );
 		header( 'X-Content-Type-Options: nosniff' );
 		while ( ob_get_level() > 0 ) {
@@ -474,7 +476,7 @@ final class Zip {
 			array(
 				'Content-Type'           => 'application/zip',
 				'Content-Length'         => (string) filesize( $path ),
-				'Content-Disposition'    => 'attachment; filename="' . sanitize_file_name( $name ) . '.zip"',
+				'Content-Disposition'    => \Cliezoo\Infrastructure\Storage\Downloads::disposition( $name . '.zip', false ),
 				'Cache-Control'          => 'private, no-store',
 				'X-Content-Type-Options' => 'nosniff',
 			)

@@ -5,7 +5,15 @@
 import { __, _n, sprintf } from '@wordpress/i18n';
 import { Plus, Trash2 } from 'lucide-react';
 import { api, useQuery } from '@cliezoo/data';
-import { Button, IconButton, Select, TextField, toast } from '@cliezoo/ui';
+import { useRef } from 'react';
+import {
+	Button,
+	IconButton,
+	Select,
+	TextField,
+	toast,
+	useListFocus,
+} from '@cliezoo/ui';
 import { humanise } from './cells';
 import {
 	operatorsFor,
@@ -302,6 +310,9 @@ export function FilterBuilder( {
 		filterable.map( ( field ) => [ field.key, field ] )
 	);
 
+	const list = useListFocus< HTMLUListElement >();
+	const adding = useRef< HTMLButtonElement >( null );
+
 	const setAll = ( how: 'and' | 'or', next: Condition[] ) =>
 		onDraft( { [ how ]: next } );
 	const setConditions = ( next: Condition[] ) => setAll( mode, next );
@@ -370,13 +381,19 @@ export function FilterBuilder( {
 					{ __( 'No conditions yet.', 'cliezoo' ) }
 				</p>
 			) }
-			<ul className="space-y-2">
+			<ul ref={ list.ref } className="space-y-2">
 				{ conditions.map( ( condition, index ) => {
 					const field =
 						byKey.get( condition.field ) ?? filterable[ 0 ];
+					const name = sprintf(
+						/* translators: %d: a condition's place in the list. */
+						__( 'Condition %d', 'cliezoo' ),
+						index + 1
+					);
 					return (
 						<li
 							key={ index }
+							data-row={ index }
 							className="grid items-start gap-2 sm:grid-cols-[10rem_10rem_1fr_auto]"
 						>
 							<Select
@@ -425,25 +442,39 @@ export function FilterBuilder( {
 								) }
 							</div>
 							<IconButton
-								label={ __( 'Remove condition', 'cliezoo' ) }
+								label={ sprintf(
+									/* translators: %d: a condition's place in the list. */
+									__( 'Remove condition %d', 'cliezoo' ),
+									index + 1
+								) }
 								icon={
 									<Trash2 size={ 15 } aria-hidden="true" />
 								}
 								tooltip={ false }
-								onPress={ () =>
+								onPress={ () => {
+									// None left: on adding one.
+									list.removed(
+										index < conditions.length - 1
+											? index
+											: index - 1,
+										name,
+										() => adding.current
+									);
 									setConditions(
 										conditions.filter(
 											( _, i ) => i !== index
 										)
-									)
-								}
+									);
+								} }
 							/>
 						</li>
 					);
 				} ) }
 			</ul>
+			{ list.status }
 			<div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-3">
 				<Button
+					ref={ adding }
 					size="sm"
 					icon={ <Plus size={ 14 } aria-hidden="true" /> }
 					onPress={ add }

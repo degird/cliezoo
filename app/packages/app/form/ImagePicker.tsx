@@ -5,7 +5,7 @@
  * The media library rather than the workspace's own files, because these
  * pictures are shown to clients and have to be addresses anybody can load.
  */
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { __ } from '@wordpress/i18n';
 import { ImagePlus } from 'lucide-react';
 import { api, useQuery, type ApiError } from '@cliezoo/data';
@@ -13,6 +13,7 @@ import {
 	Button,
 	Dialog,
 	ErrorState,
+	RowHint,
 	Skeleton,
 	TextField,
 	toast,
@@ -45,6 +46,7 @@ export function ImagePicker( {
 } ) {
 	const [ open, setOpen ] = useState( false );
 	const [ busy, setBusy ] = useState( false );
+	const hintId = useId();
 
 	const pictures = useQuery< { images: Picture[] } >( {
 		queryKey: [ 'images' ],
@@ -81,7 +83,7 @@ export function ImagePicker( {
 				<div className="min-w-0 flex-1">
 					<TextField
 						label={ label }
-						description={ description }
+						aria-describedby={ description ? hintId : undefined }
 						value={ value }
 						onChange={ onChange }
 						errorMessage={ errorMessage }
@@ -94,6 +96,7 @@ export function ImagePicker( {
 					{ __( 'Choose a picture', 'cliezoo' ) }
 				</Button>
 			</div>
+			<RowHint id={ hintId }>{ description }</RowHint>
 			{ !! value && (
 				<img
 					src={ value }

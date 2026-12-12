@@ -1,6 +1,6 @@
 /*
  * Tailwind theme mapped onto the Cliezoo tokens, shared by the app and
- * public stylesheets. Utilities read tokens, so light,
+ * public stylesheets (and Cliezoo Pro's). Utilities read tokens, so light,
  * dark and white-label changes need no rebuild.
  */
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
@@ -30,6 +30,8 @@
 	--color-danger-subtle: var(--cz-danger-subtle);
 	--color-info: var(--cz-info);
 	--color-info-subtle: var(--cz-info-subtle);
+	--color-pro: var(--cz-pro-bg);
+	--color-pro-fg: var(--cz-pro-text);
 	--font-sans: var(--cz-font);
 	--font-mono: var(--cz-font-mono);
 	--radius-sm: var(--cz-radius-sm);
@@ -83,6 +85,72 @@
 		color: var(--cz-blue-950);
 	}
 
+	/*
+	 * One thin scroll bar everywhere in the app and on client pages, in the
+	 * brand's colour and shown only while the pointer is over the area or
+	 * the focus is in it. Firefox and current Chromium read the standard
+	 * properties; Safari, and Chromium versions before the standard ones,
+	 * read ::-webkit-scrollbar, which a browser ignores once a standard
+	 * property is set — hence the reset to auto where it is supported.
+	 */
+	.cliezoo-html,
+	.cliezoo-app * {
+		scrollbar-width: thin;
+		scrollbar-color: transparent transparent;
+	}
+
+	.cliezoo-html:hover,
+	.cliezoo-app :hover,
+	.cliezoo-app :focus-within {
+		scrollbar-color: var(--cz-scrollbar) transparent;
+	}
+
+	@supports selector(::-webkit-scrollbar) {
+
+		.cliezoo-html,
+		.cliezoo-app *,
+		.cliezoo-html:hover,
+		.cliezoo-app :hover,
+		.cliezoo-app :focus-within {
+			scrollbar-width: auto;
+			scrollbar-color: auto;
+		}
+
+		.cliezoo-html::-webkit-scrollbar,
+		.cliezoo-app ::-webkit-scrollbar {
+			width: 6px;
+			height: 6px;
+		}
+
+		.cliezoo-html::-webkit-scrollbar-track,
+		.cliezoo-html::-webkit-scrollbar-corner,
+		.cliezoo-app ::-webkit-scrollbar-track,
+		.cliezoo-app ::-webkit-scrollbar-corner {
+			background: transparent;
+		}
+
+		.cliezoo-html::-webkit-scrollbar-thumb,
+		.cliezoo-app ::-webkit-scrollbar-thumb {
+			border-radius: 3px;
+			background: transparent;
+		}
+
+		.cliezoo-html:hover::-webkit-scrollbar-thumb,
+		.cliezoo-app :hover::-webkit-scrollbar-thumb,
+		.cliezoo-app :focus-within::-webkit-scrollbar-thumb {
+			background: var(--cz-scrollbar);
+		}
+	}
+
+	/* High contrast: the system's own scroll bars, always shown. */
+	@media (forced-colors: active) {
+
+		.cliezoo-html,
+		.cliezoo-app * {
+			scrollbar-color: auto;
+		}
+	}
+
 	.cliezoo-boot {
 		display: flex;
 		min-height: 100dvh;
@@ -92,12 +160,22 @@
 		color: var(--cz-text-muted);
 	}
 
+	/* The app icon: the Cliezoo mark on an accent tile, in the accent's own contrast colour. */
 	.cliezoo-boot__mark {
-		width: 1.75rem;
-		height: 1.75rem;
+		display: grid;
+		width: 2rem;
+		height: 2rem;
+		flex: none;
+		place-items: center;
 		border-radius: 0.5rem;
 		background: var(--cz-accent);
+		color: var(--cz-accent-contrast, #fff);
 		animation: cliezoo-pulse 1.2s ease-in-out infinite;
+	}
+
+	.cliezoo-boot__mark svg {
+		width: 100%;
+		height: 100%;
 	}
 
 	@keyframes cliezoo-pulse {
@@ -178,5 +256,23 @@
 		to {
 			opacity: 1;
 		}
+	}
+}
+
+/*
+ * Toasts clear a sticky save bar. The bar sits at the foot of the screen,
+ * where toasts are shown, and a toast waits while the pointer is over it, so
+ * one could sit on top of "Save changes" for as long as somebody reached for
+ * it. Outside any layer, so it wins over the region's own bottom utilities.
+ * The bar is 4rem up on a phone (above the bottom bar) and 1rem up from lg.
+ */
+body:has([data-action-bar]) .cz-toaster {
+	bottom: 9rem;
+}
+
+@media (min-width: 64rem) {
+
+	body:has([data-action-bar]) .cz-toaster {
+		bottom: 6rem;
 	}
 }

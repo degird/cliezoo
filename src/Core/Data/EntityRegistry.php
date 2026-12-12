@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /**
- * Every entity known to Cliezoo (built in and from add-ons). Definitions are
+ * Every entity known to Cliezoo (Free, Pro and add-ons). Definitions are
  * built lazily on first use, so requests that never touch data pay nothing.
  */
 final class EntityRegistry {
@@ -53,6 +53,18 @@ final class EntityRegistry {
 	 */
 	public function add( Entity $entity ): void {
 		$this->entities[ $entity->name ] = $entity->finalize();
+	}
+
+	/**
+	 * Forgets an entity added at runtime, whose table is gone (a kind of
+	 * record deleted while the request still runs).
+	 *
+	 * @param string $name Entity name.
+	 * @return void
+	 */
+	public function remove( string $name ): void {
+		$this->build();
+		unset( $this->entities[ $name ] );
 	}
 
 	/**

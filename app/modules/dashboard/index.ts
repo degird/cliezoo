@@ -131,12 +131,6 @@ export function registerDashboard(): void {
 			part: 'MonthOnMonth',
 		},
 		{
-			id: 'health',
-			title: __( 'Business health', 'cliezoo' ),
-			size: 'sm',
-			part: 'Health',
-		},
-		{
 			id: 'open-requests',
 			title: __( 'Open requests', 'cliezoo' ),
 			size: 'sm',

@@ -9,6 +9,7 @@ declare( strict_types=1 );
 
 namespace Cliezoo\Core\App;
 
+use Cliezoo\Core\ProState;
 use Cliezoo\Core\Plugin;
 use Cliezoo\Infrastructure\Jobs\SafeMode;
 use Cliezoo\Infrastructure\Storage\Downloads;
@@ -23,7 +24,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /**
  * Builds the first-paint payload (current user, permission matrix, workspace
- * formats, branding tokens, active modules) so the
+ * formats, branding tokens, active modules, the PRO badge manifest) so the
  * app needs no extra round-trip on load (Blueprint §11.2). The same payload
  * backs `GET /session`. Permissions here only shape the UI; the server
  * re-checks every call.
@@ -89,6 +90,11 @@ final class Boot {
 			'modules'   => $actor->is_guest() ? array() : $this->modules( $actor ),
 			'widgets'   => $actor->is_guest() ? array() : $this->widgets( $actor ),
 			'safeMode'  => 'app' === $context && $actor->is_admin() ? $this->plugin->get( SafeMode::class )->status() : null,
+			'pro'       => 'app' === $context ? $this->pro( $actor ) : array(
+				'active'   => false,
+				'badges'   => false,
+				'manifest' => array(),
+			),
 		);
 		/**
 		 * Filters the app boot data. Never add secrets: this is printed into the page.
@@ -290,5 +296,22 @@ final class Boot {
 	public function theme( int $user_id ): string {
 		$theme = (string) Preferences::get( $user_id )['theme'];
 		return in_array( $theme, array( 'light', 'dark', 'system' ), true ) ? $theme : 'system';
+	}
+
+	/**
+	 * Pro state and the static PRO badge manifest (no Pro code; §3.4, §11.4).
+	 *
+	 * @param Actor $actor Actor.
+	 * @return array<string, mixed>
+	 */
+	private function pro( Actor $actor ): array {
+		$state = ProState::state();
+		// Badges reach the team whenever Pro is not active, and never clients,
+		// guests or public pages (§3.4). There is no switch to hide them: the
+		// owner removed it (G-0338).
+		$team              = $actor->is_staff() && ! $actor->is_client();
+		$state['badges']   = $team && empty( $state['active'] );
+		$state['manifest'] = $state['badges'] ? ProManifest::all() : array();
+		return $state;
 	}
 }

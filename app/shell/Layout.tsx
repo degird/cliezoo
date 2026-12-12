@@ -54,6 +54,10 @@ const SafeModeBanner = lazy(
 	() => import( /* webpackChunkName: "safe-mode" */ './SafeModeBanner' )
 );
 
+const LicenceBanner = lazy(
+	() => import( /* webpackChunkName: "licence-notice" */ './LicenceBanner' )
+);
+
 const ImpersonationBanner = lazy(
 	() =>
 		import(
@@ -145,6 +149,9 @@ export function Layout() {
 	const collapsed = prefs.sidebar_collapsed;
 	const safeMode = useSession( ( s ) => !! s.boot.safeMode?.active );
 	const impersonating = useSession( ( s ) => !! s.boot.impersonating );
+	const licenceNotice = useSession(
+		( s ) => !! s.boot.pro?.licenceState?.notice
+	);
 
 	useEffect( () => setDrawer( false ), [ pathname ] );
 
@@ -213,6 +220,11 @@ export function Layout() {
 				{ safeMode && (
 					<Suspense fallback={ null }>
 						<SafeModeBanner />
+					</Suspense>
+				) }
+				{ licenceNotice && ! impersonating && (
+					<Suspense fallback={ null }>
+						<LicenceBanner />
 					</Suspense>
 				) }
 				<main

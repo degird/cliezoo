@@ -25,6 +25,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class Mailer {
 
 	/**
+	 * The parts of a template a send or a preview may word for itself. The
+	 * button and the client's subject were left out, so the editor's
+	 * preview showed the saved ones while somebody typed new ones.
+	 */
+	public const OVERRIDES = array( 'subject', 'subject_client', 'body', 'greeting', 'closing', 'button_label', 'button_url' );
+
+	/**
 	 * Plugin.
 	 *
 	 * @var Plugin
@@ -37,6 +44,13 @@ final class Mailer {
 	 * @var string
 	 */
 	private string $last_error = '';
+
+	/**
+	 * How the last email ended in the log: sent, failed, held or suppressed.
+	 *
+	 * @var string
+	 */
+	private string $last_status = '';
 
 	/**
 	 * Plain-text alternative for the message being sent.
@@ -101,6 +115,24 @@ final class Mailer {
 	}
 
 	/**
+	 * The first of some settings that is filled in, or ''. The email logo
+	 * was read under names no setting has, so emails never showed the logo
+	 * Branding keeps (D-0350).
+	 *
+	 * @param array<string, mixed> $values Settings.
+	 * @param string[]             $keys   Names, in order.
+	 * @return string
+	 */
+	private static function first_of( array $values, array $keys ): string {
+		foreach ( $keys as $key ) {
+			if ( '' !== (string) ( $values[ $key ] ?? '' ) ) {
+				return (string) $values[ $key ];
+			}
+		}
+		return '';
+	}
+
+	/**
 	 * Renders a template for a recipient.
 	 *
 	 * @param string               $key    Template key.
@@ -135,7 +167,7 @@ final class Mailer {
 	private function render_in( string $key, array $data, array $meta ): array {
 		$template = $this->plugin->get( EmailTemplates::class )->get( $key, (string) ( $meta['locale'] ?? '' ) );
 		$context  = $this->context( $data );
-		foreach ( array( 'subject', 'body', 'greeting', 'closing' ) as $part ) {
+		foreach ( self::OVERRIDES as $part ) {
 			if ( isset( $meta[ 'override_' . $part ] ) && '' !== $meta[ 'override_' . $part ] ) {
 				$template[ $part ] = $meta[ 'override_' . $part ];
 			}
@@ -159,6 +191,16 @@ final class Mailer {
 				(array) ( $template['card'] ?? array() )
 			),
 		);
+		/**
+		 * An email's parts, rendered, before they are laid out: an add-on may
+		 * draw them another way (a design of its own, say).
+		 *
+		 * @param array  $parts   The rendered parts.
+		 * @param string $key     The template.
+		 * @param array  $context The variables.
+		 * @param string $locale  The language it goes out in ('' for the site's).
+		 */
+		$parts = (array) apply_filters( 'cliezoo_email_parts', $parts, $key, $context, (string) ( $meta['locale'] ?? '' ) );
 		$html  = EmailLayout::render( $parts, $context['branding'], $subject );
 		$text  = EmailLayout::text( $parts );
 		return compact( 'subject', 'html', 'text' );
@@ -190,7 +232,9 @@ final class Mailer {
 					'currency' => (string) ( $workspace['currency'] ?? 'USD' ),
 				),
 				'branding'     => array(
-					'logo'              => (string) ( $branding['email_logo'] ?? $branding['logo_light'] ?? '' ),
+					// The logo Branding keeps: read under names no setting
+					// has, it was never in an email (D-0350).
+					'logo'              => self::first_of( $branding, array( 'email_logo', 'logo_light', 'logo' ) ),
 					'accent'            => (string) ( $branding['accent'] ?? '#0458FB' ),
 					'text_color'        => (string) ( $branding['email_text_color'] ?? '#0F172A' ),
 					'signature_enabled' => (bool) ( $branding['email_signature_enabled'] ?? true ),
@@ -217,6 +261,21 @@ final class Mailer {
 	 * @return bool
 	 */
 	public function send_template( string $key, string $to, array $data, array $meta = array() ): bool {
+		if ( '' === (string) ( $meta['locale'] ?? '' ) ) {
+			/**
+			 * The language an email goes out in, where the sender did not say:
+			 * an add-on may answer with the recipient's own.
+			 *
+			 * @param string $locale '' for the site's.
+			 * @param string $to     The recipient.
+			 * @param string $key    The template.
+			 * @param array  $meta   The email's meta.
+			 */
+			$locale = (string) apply_filters( 'cliezoo_email_locale', '', $to, $key, $meta );
+			if ( '' !== $locale ) {
+				$meta['locale'] = $locale;
+			}
+		}
 		$message = $this->render( $key, $data, $meta );
 		return $this->send( $to, $message['subject'], $message['html'], $message['text'], $meta + array( 'template' => $key ) );
 	}
@@ -232,9 +291,17 @@ final class Mailer {
 	 * @return bool
 	 */
 	public function send( string $to, string $subject, string $html, string $text, array $meta = array() ): bool {
-		$to  = sanitize_email( $to );
-		$log = $this->plugin->service( 'email_log' )->repository();
-		$row = $log->insert(
+		$to                = sanitize_email( $to );
+		$log               = $this->plugin->service( 'email_log' )->repository();
+		$this->last_status = 'failed';
+		// An email written down when it was scheduled is that same entry
+		// when it goes: a second row made every scheduled email twice in the
+		// log (E-0414).
+		$kept = isset( $meta['log_row'] ) ? $log->find( (int) $meta['log_row'] ) : null;
+		if ( $kept ) {
+			$log->update( (int) $kept['id'], array( 'status' => 'queued' ) );
+		}
+		$row = $kept ? $kept : $log->insert(
 			array(
 				'to_email'    => $to,
 				'subject'     => mb_substr( $subject, 0, 255 ),
@@ -249,6 +316,8 @@ final class Mailer {
 			),
 			isset( $meta['sender_member_id'] ) ? (int) $meta['sender_member_id'] : null
 		);
+		// Which logged email this is, for whatever the filters below add to it.
+		$meta['log'] = (string) ( $row['uid'] ?? '' );
 		if ( ! is_email( $to ) ) {
 			$log->update(
 				(int) $row['id'],
@@ -265,9 +334,13 @@ final class Mailer {
 			);
 			return false;
 		}
+		// A clone used only through the app never opens wp-admin, so the
+		// move is looked for here too, not only once a day (G-0293).
+		$this->plugin->get( \Cliezoo\Infrastructure\Jobs\SafeMode::class )->detect();
 		if ( $this->plugin->get( Jobs::class )->safe_mode() ) {
 			// A cloned/staging site must not email real clients (§31.4).
 			$log->update( (int) $row['id'], array( 'status' => 'held' ) );
+			$this->last_status = 'held';
 			return false;
 		}
 		/**
@@ -279,6 +352,7 @@ final class Mailer {
 		 */
 		if ( ! apply_filters( 'cliezoo_email_allowed', true, $to, $meta ) ) {
 			$log->update( (int) $row['id'], array( 'status' => 'suppressed' ) );
+			$this->last_status = 'suppressed';
 			return false;
 		}
 
@@ -350,10 +424,11 @@ final class Mailer {
 		remove_action( 'phpmailer_init', array( $this, 'add_alt_body' ) );
 		remove_filter( 'wp_mail_from_name', array( $this, 'from_name' ) );
 
+		$this->last_status = $sent ? 'sent' : 'failed';
 		$log->update(
 			(int) $row['id'],
 			array(
-				'status'  => $sent ? 'sent' : 'failed',
+				'status'  => $this->last_status,
 				'error'   => $sent ? null : mb_substr( $this->last_error, 0, 255 ),
 				'sent_at' => $sent ? gmdate( 'Y-m-d H:i:s' ) : null,
 			)
@@ -385,6 +460,15 @@ final class Mailer {
 			do_action( 'cliezoo_email_sent', $to, $meta );
 		}
 		return (bool) $sent;
+	}
+
+	/**
+	 * How the last email sent here ended in the log.
+	 *
+	 * @return string sent, failed, held or suppressed.
+	 */
+	public function last_status(): string {
+		return $this->last_status;
 	}
 
 	/**

@@ -60,6 +60,13 @@ export function inline( line: string ): string {
 	let out = line.replace( /`([^`\n]+)`/g, ( _match, code: string ) =>
 		hold( `<code>${ escape( code ) }</code>` )
 	);
+	// A picture of one of the record's own files (C-0327): kept by its
+	// file, never an address, and shown through a signed one.
+	out = out.replace(
+		/!\[([^\]\n]*)\]\(file:([0-9A-HJKMNP-TV-Z]{26})\)/g,
+		( _match, alt: string, uid: string ) =>
+			hold( `<img data-file="${ uid }" alt="${ escape( alt ) }">` )
+	);
 	out = out.replace( MENTION, ( _match, name: string, uid: string ) =>
 		hold(
 			`<span class="mention" data-mention="" data-id="${ uid }">@${ escape(
@@ -80,7 +87,10 @@ export function inline( line: string ): string {
 		.replace( /\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>' )
 		.replace( /(^|[^*\w])\*(?=\S)([^*\n]*?\S)\*(?!\w)/g, '$1<em>$2</em>' )
 		.replace( /(^|[^_\w])_(?=\S)([^_\n]*?\S)_(?!\w)/g, '$1<em>$2</em>' )
-		.replace( /~~([^~\n]+)~~/g, '<s>$1</s>' );
+		.replace( /~~([^~\n]+)~~/g, '<s>$1</s>' )
+		// Underlined (C-0327): markdown has no mark for it, so ++ as some
+		// editors use.
+		.replace( /\+\+([^+\n]+)\+\+/g, '<u>$1</u>' );
 
 	return out.replace( HELD, ( _match, index: string ) =>
 		String( held[ Number( index ) ] )
@@ -260,8 +270,14 @@ function marks( node: Node ): string {
 			out += `*${ inner }*`;
 		} else if ( 's' === tag || 'del' === tag || 'strike' === tag ) {
 			out += `~~${ inner }~~`;
+		} else if ( 'u' === tag ) {
+			out += `++${ inner }++`;
 		} else if ( 'code' === tag ) {
 			out += `\`${ element.textContent ?? '' }\``;
+		} else if ( 'img' === tag && element.hasAttribute( 'data-file' ) ) {
+			out += `![${ element.getAttribute( 'alt' ) ?? '' }](file:${ element.getAttribute(
+				'data-file'
+			) })`;
 		} else if ( 'span' === tag && element.hasAttribute( 'data-mention' ) ) {
 			const uid = element.getAttribute( 'data-id' ) ?? '';
 			const name = ( element.textContent ?? '' ).replace( /^@/, '' );
@@ -387,6 +403,7 @@ export function applyFormat(
 		| 'bold'
 		| 'italic'
 		| 'strike'
+		| 'underline'
 		| 'code'
 		| 'codeblock'
 		| 'quote'
@@ -427,6 +444,8 @@ export function applyFormat(
 			return wrap( '*' );
 		case 'strike':
 			return wrap( '~~' );
+		case 'underline':
+			return wrap( '++' );
 		case 'code':
 			return wrap( '`' );
 		case 'codeblock':

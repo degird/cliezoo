@@ -235,10 +235,16 @@ final class Currencies {
 	 *
 	 * @param int                  $minor    Amount in minor units.
 	 * @param string               $currency ISO code.
-	 * @param array<string, mixed> $format   Workspace settings (separators, grouping, symbol position).
+	 * @param array<string, mixed> $format   Workspace settings (separators, grouping, symbol position); the workspace's own when none are given.
 	 * @return string
 	 */
 	public static function format( int $minor, string $currency, array $format = array() ): string {
+		// Given nothing, the workspace's own way of writing money. Most
+		// callers gave nothing, so a workspace set to "1.234,56 €" had
+		// "€1,234.56" in its receipts, emails and documents (E-0111).
+		if ( ! $format && function_exists( 'cliezoo' ) ) {
+			$format = (array) cliezoo()->settings()->all( 'workspace' );
+		}
 		$decimals  = self::decimals( $currency );
 		$negative  = $minor < 0;
 		$minor     = abs( $minor );

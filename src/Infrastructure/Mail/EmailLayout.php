@@ -94,6 +94,8 @@ final class EmailLayout {
 		}
 		$html .= '</td></tr>';
 		if ( ! empty( $branding['powered_by'] ) ) {
+			// Only when the workspace opts in (WordPress.org guideline 10).
+			// Plain words, with no link.
 			$html .= '<tr><td align="center" style="padding:16px;color:#94A3B8;font-size:12px;">' . esc_html__( 'Powered by Cliezoo', 'cliezoo' ) . '</td></tr>';
 		}
 		$html .= '</table></td></tr></table></body></html>';

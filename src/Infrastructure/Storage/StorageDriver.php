@@ -14,7 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /**
- * One storage backend (Blueprint §14.1). This plugin ships `local`; add-ons may register
+ * One storage backend (Blueprint §14.1). Free ships `local`; Pro registers
  * Google Drive, S3 and R2. Objects are addressed by an opaque key.
  */
 interface StorageDriver {

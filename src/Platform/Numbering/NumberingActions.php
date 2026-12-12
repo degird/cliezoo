@@ -100,6 +100,15 @@ final class NumberingActions {
 							);
 						}
 						$numbering = $plugin->numbering();
+						$now       = $numbering->get( $series );
+						$yearly    = array_key_exists( 'yearly_reset', $in ) ? ! empty( $in['yearly_reset'] ) : ! empty( $now['yearly_reset'] );
+						if ( $yearly && ! Numbering::has_year( (string) ( $in['pattern'] ?? $now['pattern'] ) ) ) {
+							throw ActionError::validation(
+								__( 'Some settings are not valid.', 'cliezoo' ),
+								/* translators: {YYYY} and {YY} are the literal codes somebody types into the field; leave them exactly as they are. */
+								array( 'yearly_reset' => __( 'Starting again each year needs the year in the number ({YYYY} or {YY}), or the first number of the year will be one already used.', 'cliezoo' ) )
+							);
+						}
 						$numbering->configure( $series, array_intersect_key( $in, array_flip( array( 'prefix', 'pattern', 'next_value', 'yearly_reset' ) ) ) );
 						// A lower next number would hand out a number that is
 						// already on a record. Moving past the highest one
@@ -129,6 +138,21 @@ final class NumberingActions {
 				$out[ $entity->series ] = '' !== $entity->plural_label ? $entity->plural_label : $entity->name;
 			}
 		}
+		// Invoices and documents are numbered when issued, so their entities
+		// name no series; without these an owner could not change how an
+		// invoice or a quote is numbered (cliezoo.md §4.4, §6.20).
+		$labels = array(
+			'QUO' => __( 'Quotes', 'cliezoo' ),
+			'PRP' => __( 'Proposals', 'cliezoo' ),
+			'CTR' => __( 'Contracts', 'cliezoo' ),
+			'SOW' => __( 'Statements of work', 'cliezoo' ),
+		);
+		foreach ( Numbering::issued() as $series => $name ) {
+			if ( $plugin->entities()->has( $name ) ) {
+				$entity         = $plugin->entities()->get( $name );
+				$out[ $series ] = $labels[ $series ] ?? ( '' !== $entity->plural_label ? $entity->plural_label : $entity->name );
+			}
+		}
 		ksort( $out );
 		return $out;
 	}
@@ -145,6 +169,10 @@ final class NumberingActions {
 			if ( $series === $entity->series && $entity->has_column( 'number' ) ) {
 				return $entity->table();
 			}
+		}
+		$name = Numbering::issued()[ $series ] ?? '';
+		if ( '' !== $name && $plugin->entities()->has( $name ) && $plugin->entities()->get( $name )->has_column( 'number' ) ) {
+			return $plugin->entities()->get( $name )->table();
 		}
 		return '';
 	}

@@ -30,7 +30,8 @@
 	--cz-surface-sunken: #eef1f5;
 	--cz-overlay: rgb(15 23 42 / 0.45);
 	--cz-border: #e2e8f0;
-	--cz-border-strong: #cbd5e1;
+	--cz-border-strong: #868fa0;
+	--cz-scrollbar: color-mix(in srgb, var(--cz-accent) 45%, transparent);
 	--cz-text: #0f172a;
 	--cz-text-muted: #475569;
 	--cz-text-subtle: #5f6b7e; /* 4.5:1 or more on every light surface (WCAG AA). */
@@ -46,6 +47,8 @@
 	--cz-info: #0369a1;
 	--cz-info-subtle: #f0f9ff;
 
+	--cz-pro-bg: var(--cz-blue-100);
+	--cz-pro-text: var(--cz-blue-700);
 
 	--cz-radius-sm: 0.25rem;
 	--cz-radius: 0.5rem;
@@ -91,7 +94,8 @@
 	--cz-surface-sunken: #080e1a;
 	--cz-overlay: rgb(2 6 23 / 0.65);
 	--cz-border: #1e293b;
-	--cz-border-strong: #334155;
+	--cz-border-strong: #5b6880;
+	--cz-scrollbar: color-mix(in srgb, var(--cz-accent) 55%, transparent);
 	--cz-text: #e6eaf2;
 	--cz-text-muted: #94a3b8;
 	--cz-text-subtle: #7c8aa0;
@@ -105,6 +109,8 @@
 	--cz-info: #38bdf8;
 	--cz-info-subtle: #04223a;
 
+	--cz-pro-bg: var(--cz-blue-950);
+	--cz-pro-text: var(--cz-blue-300);
 
 	--cz-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
 	--cz-shadow: 0 4px 12px rgb(0 0 0 / 0.45);
@@ -119,6 +125,44 @@
 
 .cliezoo-app[data-font="system"] {
 	--cz-font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+}
+
+/* The bundled typefaces (appearance.ts loads each one's files when it is
+   chosen); the device's own stack shows while they arrive. */
+.cliezoo-app[data-font="open-sans"] {
+	--cz-font: "Open Sans Variable", ui-sans-serif, system-ui, sans-serif;
+}
+
+.cliezoo-app[data-font="roboto"] {
+	--cz-font: "Roboto Variable", ui-sans-serif, system-ui, sans-serif;
+}
+
+.cliezoo-app[data-font="google-sans"] {
+	--cz-font: "Google Sans Variable", ui-sans-serif, system-ui, sans-serif;
+}
+
+.cliezoo-app[data-font="roboto-mono"] {
+	--cz-font: "Roboto Mono Variable", ui-monospace, monospace;
+}
+
+.cliezoo-app[data-font="rubik"] {
+	--cz-font: "Rubik Variable", ui-sans-serif, system-ui, sans-serif;
+}
+
+.cliezoo-app[data-font="jetbrains-mono"] {
+	--cz-font: "JetBrains Mono Variable", ui-monospace, monospace;
+}
+
+.cliezoo-app[data-font="montserrat"] {
+	--cz-font: "Montserrat Variable", ui-sans-serif, system-ui, sans-serif;
+}
+
+.cliezoo-app[data-font="arimo"] {
+	--cz-font: "Arimo Variable", ui-sans-serif, system-ui, sans-serif;
+}
+
+.cliezoo-app[data-font="dm-sans"] {
+	--cz-font: "DM Sans Variable", ui-sans-serif, system-ui, sans-serif;
 }
 
 /* Corner style, chosen in Settings → Branding. */

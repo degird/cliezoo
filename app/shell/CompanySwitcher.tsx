@@ -16,7 +16,7 @@ export function CompanySwitcher() {
 	}
 	const active = companies.find( ( one ) => one.active )?.uid ?? null;
 	return (
-		<div className="px-3 pb-2">
+		<div className="px-3 py-2">
 			<Select
 				label={ __( 'Company', 'cliezoo' ) }
 				items={ companies.map( ( one ) => ( {

@@ -21,20 +21,25 @@ final class Requirements {
 	/**
 	 * PHP extensions Cliezoo cannot work without.
 	 *
-	 * Sodium is not among them: WordPress ships sodium_compat, a pure-PHP
-	 * copy of the functions below, for hosts without the extension.
+	 * Sodium is not among them: see SODIUM_FUNCTIONS.
 	 *
 	 * @var string[]
 	 */
 	const EXTENSIONS = array( 'json', 'mbstring', 'fileinfo' );
 
 	/**
-	 * Sodium functions the secret store uses, from the extension or from
-	 * WordPress's sodium_compat.
+	 * The libsodium functions the vault uses (XChaCha20-Poly1305 and BLAKE2b).
+	 *
+	 * They come from PHP's sodium extension where it is installed, which is
+	 * nearly everywhere, or else from the copy of sodium_compat that ships
+	 * with WordPress and is loaded before any plugin (wp-includes/compat.php).
+	 * Both run the same algorithms on the same keys, so what one encrypts the
+	 * other opens. Some PHP builds leave the extension out, WordPress
+	 * Playground's among them, and Cliezoo runs there too.
 	 *
 	 * @var string[]
 	 */
-	const SODIUM = array(
+	const SODIUM_FUNCTIONS = array(
 		'sodium_crypto_aead_xchacha20poly1305_ietf_encrypt',
 		'sodium_crypto_aead_xchacha20poly1305_ietf_decrypt',
 		'sodium_crypto_generichash',
@@ -72,16 +77,29 @@ final class Requirements {
 				$problems[] = sprintf( __( 'The PHP extension "%s" is required.', 'cliezoo' ), $extension );
 			}
 		}
-		foreach ( self::SODIUM as $function ) {
-			if ( ! function_exists( $function ) ) {
-				$problems[] = __( 'Encryption is not available: neither the PHP "sodium" extension nor WordPress\'s built-in copy of it could be loaded.', 'cliezoo' );
-				break;
-			}
+		if ( ! self::sodium_available() ) {
+			/* translators: %s: PHP extension name. */
+			$problems[] = sprintf( __( 'The PHP extension "%s" is required.', 'cliezoo' ), 'sodium' );
 		}
 		if ( ! file_exists( CLIEZOO_PATH . 'vendor/autoload.php' ) ) {
 			$problems[] = __( 'The plugin package is incomplete (missing vendor files). Please reinstall Cliezoo.', 'cliezoo' );
 		}
 		return $problems;
+	}
+
+	/**
+	 * Whether the vault's encryption can run: the sodium extension, or
+	 * WordPress's sodium_compat in its place.
+	 *
+	 * @return bool
+	 */
+	public static function sodium_available() {
+		foreach ( self::SODIUM_FUNCTIONS as $function ) {
+			if ( ! function_exists( $function ) ) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**

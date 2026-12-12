@@ -111,7 +111,7 @@ final class OwnerGone {
 			if ( ! $this->plugin->entities()->has( $type ) ) {
 				continue;
 			}
-			$table = esc_sql( $this->plugin->entities()->get( $type )->table() );
+			$table = $this->plugin->entities()->get( $type )->table();
 			$set   = "{$column} = NULL";
 			if ( 'archive' === self::$choice ) {
 				$set .= $wpdb->prepare( ', archived_at = COALESCE(archived_at, %s)', $now );

@@ -10,6 +10,7 @@ declare( strict_types=1 );
 namespace Cliezoo\Platform\Notifications;
 
 use Cliezoo\Core\Plugin;
+use Cliezoo\Platform\Boards\TaskNotices;
 use Cliezoo\Platform\Records\Comments;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -37,6 +38,12 @@ final class DueNotices {
 	 * waits an hour rather than making one run slow.
 	 */
 	private const BATCH = 200;
+
+	/**
+	 * Batches read in one run at most: five thousand tasks due at once is
+	 * more than any studio has, and the next hour picks up the rest.
+	 */
+	private const ROUNDS = 25;
 
 	/**
 	 * The notice is not sent before this local hour, so a task due today
@@ -78,50 +85,75 @@ final class DueNotices {
 		if ( (int) $local->format( 'G' ) < self::FROM_HOUR ) {
 			return 0;
 		}
-		$today  = $local->format( 'Y-m-d' );
-		$oldest = $local->modify( '-2 days' )->format( 'Y-m-d' );
-		$entity = $this->plugin->entities()->get( 'tasks' );
-		$table  = esc_sql( $entity->table() );
-		$ids    = array_map(
-			'intval',
-			(array) $wpdb->get_col(
-				$wpdb->prepare(
-					"SELECT id FROM {$table} WHERE due_date BETWEEN %s AND %s AND completed_at IS NULL AND deleted_at IS NULL AND archived_at IS NULL ORDER BY due_date DESC, id ASC LIMIT %d",
-					$oldest,
-					$today,
-					self::BATCH
-				)
-			)
-		);
-		if ( ! $ids ) {
-			return 0;
-		}
-		$told = 0;
-		foreach ( $this->plugin->service( 'tasks' )->repository()->find_many( $ids ) as $row ) {
-			$due     = substr( (string) $row['due_date'], 0, 10 );
-			$members = $this->people( $row );
-			if ( ! $members ) {
-				continue;
-			}
-			$title   = wp_strip_all_tags( (string) $row['title'] );
-			$created = $notifier->notify(
-				'task.due',
-				$members,
-				array(
-					'title'  => $due === $today
-						/* translators: %s: the task's title. */
-						? sprintf( __( '"%s" is due today', 'cliezoo' ), $title )
-						/* translators: %s: the task's title. */
-						: sprintf( __( '"%s" is overdue', 'cliezoo' ), $title ),
-					'entity' => $entity,
-					'row'    => $row,
-					'path'   => '',
-					// One notice per task per due date: moving the date
-					// makes it a new date, and a new notice.
-					'dedupe' => 'task.due:' . (int) $row['id'] . ':' . $due,
+		$today   = $local->format( 'Y-m-d' );
+		$oldest  = $local->modify( '-2 days' )->format( 'Y-m-d' );
+		$entity  = $this->plugin->entities()->get( 'tasks' );
+		$table   = $entity->table();
+		$told_in = $this->plugin->entities()->get( 'notifications' )->table();
+		$told    = 0;
+		$after   = 0;
+		// Every task due, a batch at a time, picking up after the last one
+		// read. One batch of the first 200 was read every hour, so the 201st
+		// task due today was never announced while the others stayed open
+		// (D-0311). Already told is skipped by the dedupe key.
+		/**
+		 * How many batches of due tasks one run reads at most.
+		 *
+		 * @param int $rounds Batches.
+		 */
+		$rounds = max( 1, (int) apply_filters( 'cliezoo_due_notice_rounds', self::ROUNDS ) );
+		for ( $round = 0; $round < $rounds; $round++ ) {
+			$ids = array_map(
+				'intval',
+				// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
+				(array) $wpdb->get_col(
+					$wpdb->prepare(
+						// Tasks already told about for this due date are not read
+						// again: they filled the batches, so past a few thousand
+						// the rest were never told (F-0195).
+						"SELECT id FROM {$table} t WHERE due_date BETWEEN %s AND %s AND completed_at IS NULL AND deleted_at IS NULL AND archived_at IS NULL AND id > %d"
+						. " AND NOT EXISTS (SELECT 1 FROM {$told_in} n WHERE n.dedupe = CONCAT('task.due:', t.id, ':', LEFT(t.due_date, 10)))"
+						. ' ORDER BY id ASC LIMIT %d',
+						$oldest,
+						$today,
+						$after,
+						self::BATCH
+					)
 				)
 			);
-			$told   += $created > 0 ? 1 : 0;
+			if ( ! $ids ) {
+				break;
+			}
+			$after = max( $ids );
+			foreach ( $this->plugin->service( 'tasks' )->repository()->find_many( $ids ) as $row ) {
+				$due     = substr( (string) $row['due_date'], 0, 10 );
+				$members = $this->people( $row );
+				if ( ! $members ) {
+					continue;
+				}
+				$title   = wp_strip_all_tags( (string) $row['title'] );
+				$created = $notifier->notify(
+					'task.due',
+					$members,
+					array(
+						'title'  => $due === $today
+							/* translators: %s: the task's title. */
+							? sprintf( __( '"%s" is due today', 'cliezoo' ), $title )
+							/* translators: %s: the task's title. */
+							: sprintf( __( '"%s" is overdue', 'cliezoo' ), $title ),
+						'entity' => $entity,
+						'row'    => $row,
+						'path'   => class_exists( TaskNotices::class ) ? $this->plugin->get( TaskNotices::class )->path( $row ) : '',
+						// One notice per task per due date: moving the date
+						// makes it a new date, and a new notice.
+						'dedupe' => 'task.due:' . (int) $row['id'] . ':' . $due,
+					)
+				);
+				$told   += $created > 0 ? 1 : 0;
+			}
+			if ( count( $ids ) < self::BATCH ) {
+				break;
+			}
 		}
 		return $told;
 	}

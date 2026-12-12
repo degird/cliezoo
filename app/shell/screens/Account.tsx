@@ -3,6 +3,7 @@
  * (password, 2FA, passkeys, sessions) and notifications. Other sections
  * are added through the "account.sections" slot.
  */
+import { useEffect } from 'react';
 import { useSearch } from '@tanstack/react-router';
 import { __ } from '@wordpress/i18n';
 import {
@@ -19,10 +20,27 @@ import Notifications from './account/Notifications';
 import Profile from './account/Profile';
 import ProfilePicture from './account/ProfilePicture';
 import ConnectedAccounts from './account/ConnectedAccounts';
+import SavedSignature from './account/SavedSignature';
 
 export default function Account() {
 	const user = useUser();
-	const search = useSearch( { strict: false } ) as { setup?: string };
+	const search = useSearch( { strict: false } ) as {
+		setup?: string;
+		section?: string;
+	};
+	// Opened for one part (the avatar menu's "Notification settings"):
+	// that part is brought into view once it is drawn.
+	useEffect( () => {
+		if ( ! search.section ) {
+			return;
+		}
+		const timer = window.setTimeout( () => {
+			document
+				.getElementById( `account-${ search.section }` )
+				?.scrollIntoView( { block: 'start' } );
+		}, 50 );
+		return () => window.clearTimeout( timer );
+	}, [ search.section ] );
 	const prefs = usePreferences();
 	const save = useSavePreferences();
 	if ( ! user ) {
@@ -129,6 +147,7 @@ export default function Account() {
 				<ConnectedAccounts />
 				<Security autoSetup={ search.setup === '2fa' } />
 				{ /* A client signs through their own link; countersigning is the studio's. */ }
+				{ ! user.client && <SavedSignature /> }
 				<Notifications />
 				<Slot name="account.sections" props={ { user } } />
 			</Page>

@@ -8,6 +8,7 @@ import { __ } from '@wordpress/i18n';
 import { api, getBoot, useQueryClient, type ApiError } from '@cliezoo/data';
 import {
 	Button,
+	ProBadgeSlot,
 	Select,
 	Skeleton,
 	TextField,
@@ -16,7 +17,14 @@ import {
 import { ActivityFeed, Slot } from '../../packages/app';
 
 /** What the feed can be narrowed to, named as the rest of the app names it. */
-export const KINDS = (): Array< { id: string; label: string } > => [
+export const KINDS = (): Array< { id: string; label: string } > =>
+	ALL_KINDS().filter(
+		( one ) =>
+			'requests' !== one.id ||
+			( getBoot().modules ?? [] ).includes( 'requests' )
+	);
+
+const ALL_KINDS = (): Array< { id: string; label: string } > => [
 	{ id: '', label: __( 'Everything', 'cliezoo' ) },
 	{ id: 'clients', label: __( 'The client itself', 'cliezoo' ) },
 	{ id: 'contacts', label: __( 'Contacts', 'cliezoo' ) },
@@ -118,12 +126,24 @@ export function ActivityTab( {
 						}
 					/>
 				) }
-				{ /* An add-on can put more on this timeline. */ }
+				{ /*
+				 * Mailbox sync (Gmail / Outlook) puts a client's email on this
+				 * timeline. It is Pro, so Free says where it would be: Pro
+				 * fills "client.activity" with the real thing, and the badge
+				 * (the same manifest entry as Settings → Integrations) goes.
+				 */ }
 				<div className="ms-auto self-center">
 					<Slot
 						name="client.activity"
 						props={ { record } }
 						badge={ false }
+						fallback={
+							<ProBadgeSlot
+								id="settings.integrations"
+								only="messages.mailbox-sync"
+								variant="chip"
+							/>
+						}
 					/>
 				</div>
 			</div>

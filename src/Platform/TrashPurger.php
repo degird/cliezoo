@@ -56,11 +56,19 @@ final class TrashPurger {
 		$cutoff = gmdate( 'Y-m-d H:i:s', time() - $days * DAY_IN_SECONDS );
 		$actor  = Actor::system( 'system' );
 		$total  = 0;
+		// Where each kind's last run stopped. Rows a module refuses to purge
+		// (a finalised invoice's lines) were picked again every day, so fifty
+		// of them blocked that kind's trash for good (E-0189, F-0018). Each
+		// run goes on past them, and starts again at the top once through.
+		$cursor = (array) get_option( 'cliezoo_trash_cursor', array() );
 		foreach ( $this->plugin->entities()->all() as $entity ) {
 			if ( ! $entity->soft_delete ) {
 				continue;
 			}
-			$ids = $wpdb->get_col( $wpdb->prepare( 'SELECT id FROM %i WHERE deleted_at IS NOT NULL AND deleted_at < %s ORDER BY id LIMIT %d', $entity->table(), $cutoff, self::BATCH ) );
+			$after = (int) ( $cursor[ $entity->name ] ?? 0 );
+			// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
+			$ids                     = $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$entity->table()} WHERE deleted_at IS NOT NULL AND deleted_at < %s AND id > %d ORDER BY id LIMIT %d", $cutoff, $after, self::BATCH ) );
+			$cursor[ $entity->name ] = count( $ids ) < self::BATCH ? 0 : (int) max( array_map( 'intval', $ids ) );
 			if ( ! $ids ) {
 				continue;
 			}
@@ -80,6 +88,7 @@ final class TrashPurger {
 				}
 			}
 		}
+		update_option( 'cliezoo_trash_cursor', $cursor, false );
 		return $total;
 	}
 }

@@ -4,7 +4,7 @@
  * on which channels — then watch the log. A schedule can be kept as a
  * template ("Gentle reminders") and put back later.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { __, sprintf } from '@wordpress/i18n';
 import { ArrowDown, ArrowUp, Plus, Save, Trash2, X } from 'lucide-react';
 import {
@@ -29,6 +29,7 @@ import {
 	Switch,
 	TextField,
 	toast,
+	useListFocus,
 } from '@cliezoo/ui';
 import { humanise } from '../../../packages/app/list/cells';
 import { Slot } from '../../../packages/app/slot';
@@ -186,6 +187,10 @@ export default function RemindersRules() {
 	const [ busy, setBusy ] = useState( false );
 	const [ naming, setNaming ] = useState( false );
 	const [ templateName, setTemplateName ] = useState( '' );
+	/** Numbers as they are being typed (an empty field while it is retyped). */
+	const [ typed, setTyped ] = useState< Record< string, string > >( {} );
+	const ruleList = useListFocus< HTMLUListElement >();
+	const adding = useRef< HTMLButtonElement >( null );
 
 	const meta = useQuery( {
 		queryKey: [ 'reminders', 'targets' ],
@@ -197,6 +202,8 @@ export default function RemindersRules() {
 					channels: Record< string, string >;
 					/** Team roles, for "everyone with a role". */
 					roles?: Record< string, string >;
+					/** Teams a rule can tell, when there are any (E-0400). */
+					teams?: Array< { uid: string; name: string } >;
 				} >( '/reminders/targets' )
 			).data,
 	} );
@@ -275,10 +282,13 @@ export default function RemindersRules() {
 					.unit
 			);
 		}
-	}, [ editing?.uid ] ); // eslint-disable-line react-hooks/exhaustive-deps
+		setTyped( {} );
+	}, [ editing?.uid, !! editing ] ); // eslint-disable-line react-hooks/exhaustive-deps
 
 	const refresh = () =>
 		client.invalidateQueries( { queryKey: [ 'reminder_rules' ] } );
+	const ruleName = ( rule: Rule ) =>
+		rule.schedule_name || ruleSummary( rule, target );
 
 	const saveTemplate = async () => {
 		setBusy( true );
@@ -312,7 +322,13 @@ export default function RemindersRules() {
 			const applied = (
 				await api.post< { created: number } >(
 					'/reminders/apply-template',
-					{ schedule: name, scope_type: 'workspace' }
+					// For the record type on screen only: a name saved for
+					// another type too added its steps here as well (E-0409).
+					{
+						schedule: name,
+						scope_type: 'workspace',
+						object_type: current,
+					}
 				)
 			).data;
 			refresh();
@@ -398,9 +414,9 @@ export default function RemindersRules() {
 	};
 
 	const move = async ( rule: Rule, delta: number ) => {
-		const list = [ ...( rules.data ?? [] ) ];
-		const index = list.findIndex( ( item ) => item.uid === rule.uid );
-		const other = list[ index + delta ];
+		const all = [ ...( rules.data ?? [] ) ];
+		const index = all.findIndex( ( item ) => item.uid === rule.uid );
+		const other = all[ index + delta ];
 		if ( ! other ) {
 			return;
 		}
@@ -412,6 +428,14 @@ export default function RemindersRules() {
 				position: rule.position,
 			} ),
 		] );
+		// Said, and the same button found again, once the new order is in.
+		await rules.refetch();
+		ruleList.moved(
+			index + delta,
+			delta < 0 ? 'up' : 'down',
+			ruleName( rule ),
+			all.length
+		);
 		refresh();
 	};
 
@@ -419,6 +443,15 @@ export default function RemindersRules() {
 		setBusy( true );
 		try {
 			await api.delete( `/reminder_rules/${ rule.uid }` );
+			const all = rules.data ?? [];
+			const at = all.findIndex( ( item ) => item.uid === rule.uid );
+			// On the next reminder once the list is fetched again; none left: on adding one.
+			ruleList.removed(
+				at < all.length - 1 ? at : at - 1,
+				ruleName( rule ),
+				() => adding.current,
+				all.length - 1
+			);
 			setRemoving( null );
 			refresh();
 			toast.success( __( 'Reminder removed.', 'cliezoo' ) );
@@ -469,11 +502,23 @@ export default function RemindersRules() {
 		UNIT_KEYS[ unit ]
 	);
 	// Recipients that name somebody rather than a part they play:
-	// "member:{uid}" and "role:{key}".
+	// "member:{uid}", "team:{uid}" and "role:{key}".
 	const named = ( editing?.recipients ?? [] ).filter(
-		( one ) => one.startsWith( 'member:' ) || one.startsWith( 'role:' )
+		( one ) =>
+			one.startsWith( 'member:' ) ||
+			one.startsWith( 'team:' ) ||
+			one.startsWith( 'role:' )
 	);
 	const nameOf = ( recipient: string ): string => {
+		if ( recipient.startsWith( 'team:' ) ) {
+			const uid = recipient.slice( 5 );
+			return sprintf(
+				/* translators: %s: a team's name. */
+				__( 'Everyone in %s', 'cliezoo' ),
+				( meta.data?.teams ?? [] ).find( ( one ) => one.uid === uid )
+					?.name ?? __( 'a team', 'cliezoo' )
+			);
+		}
 		if ( recipient.startsWith( 'role:' ) ) {
 			const key = recipient.slice( 5 );
 			return sprintf(
@@ -512,6 +557,7 @@ export default function RemindersRules() {
 					{ __( 'Save as template', 'cliezoo' ) }
 				</Button>
 				<Button
+					ref={ adding }
 					variant="primary"
 					icon={ <Plus size={ 14 } aria-hidden="true" /> }
 					onPress={ () => setEditing( empty( target ) ) }
@@ -535,11 +581,19 @@ export default function RemindersRules() {
 					) }
 				</EmptyState>
 			) }
-			{ !! rules.data?.length && (
-				<ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-raised">
+			{ rules.data && (
+				<ul
+					ref={ ruleList.ref }
+					className={
+						rules.data.length
+							? 'divide-y divide-line overflow-hidden rounded-lg border border-line bg-raised'
+							: 'hidden'
+					}
+				>
 					{ rules.data.map( ( rule, index ) => (
 						<li
 							key={ rule.uid }
+							data-row={ index }
 							className="flex flex-wrap items-center gap-3 px-4 py-3"
 						>
 							<span className="min-w-0 flex-1">
@@ -565,14 +619,24 @@ export default function RemindersRules() {
 							<Button
 								variant="ghost"
 								size="sm"
+								aria-label={ sprintf(
+									/* translators: %s: a reminder's name or summary. */
+									__( 'Edit %s', 'cliezoo' ),
+									ruleName( rule )
+								) }
 								onPress={ () => setEditing( rule ) }
 							>
 								{ __( 'Edit', 'cliezoo' ) }
 							</Button>
 							<IconButton
 								size="sm"
-								label={ __( 'Move up', 'cliezoo' ) }
+								label={ sprintf(
+									/* translators: %s: a reminder's name or summary. */
+									__( 'Move %s up', 'cliezoo' ),
+									ruleName( rule )
+								) }
 								tooltip={ false }
+								data-focus="up"
 								icon={
 									<ArrowUp size={ 14 } aria-hidden="true" />
 								}
@@ -581,8 +645,13 @@ export default function RemindersRules() {
 							/>
 							<IconButton
 								size="sm"
-								label={ __( 'Move down', 'cliezoo' ) }
+								label={ sprintf(
+									/* translators: %s: a reminder's name or summary. */
+									__( 'Move %s down', 'cliezoo' ),
+									ruleName( rule )
+								) }
 								tooltip={ false }
+								data-focus="down"
 								icon={
 									<ArrowDown size={ 14 } aria-hidden="true" />
 								}
@@ -593,7 +662,11 @@ export default function RemindersRules() {
 							/>
 							<IconButton
 								size="sm"
-								label={ __( 'Remove reminder', 'cliezoo' ) }
+								label={ sprintf(
+									/* translators: %s: a reminder's name or summary. */
+									__( 'Remove %s', 'cliezoo' ),
+									ruleName( rule )
+								) }
 								icon={
 									<Trash2 size={ 14 } aria-hidden="true" />
 								}
@@ -603,6 +676,7 @@ export default function RemindersRules() {
 					) ) }
 				</ul>
 			) }
+			{ ruleList.status }
 
 			<section aria-labelledby="reminder-templates">
 				<h3
@@ -721,7 +795,7 @@ export default function RemindersRules() {
 								key={ row.uid }
 								className="flex flex-wrap items-center gap-3 px-4 py-2"
 							>
-								<span className="min-w-0 flex-1 truncate">
+								<span className="min-w-0 flex-1 basis-48 truncate">
 									{ row.record?.label ??
 										__( 'Removed record', 'cliezoo' ) }
 								</span>
@@ -737,7 +811,13 @@ export default function RemindersRules() {
 											: 'neutral'
 									}
 								>
-									{ row.status }
+									{ (
+										{
+											sent: __( 'Sent', 'cliezoo' ),
+											skipped: __( 'Skipped', 'cliezoo' ),
+											failed: __( 'Failed', 'cliezoo' ),
+										} as Record< string, string >
+									 )[ row.status ] ?? humanise( row.status ) }
 								</Badge>
 							</li>
 						) ) }
@@ -893,13 +973,17 @@ export default function RemindersRules() {
 								'cliezoo'
 							) }
 							type="number"
-							value={ String( editing?.repeat_minutes ?? 0 ) }
-							onChange={ ( value ) =>
+							value={
+								typed.repeat ??
+								String( editing?.repeat_minutes ?? 0 )
+							}
+							onChange={ ( value ) => {
+								setTyped( { ...typed, repeat: value } );
 								setEditing( {
 									...editing,
 									repeat_minutes: Number( value ) || 0,
-								} )
-							}
+								} );
+							} }
 						/>
 						<TextField
 							label={ __( 'Stop after', 'cliezoo' ) }
@@ -908,13 +992,16 @@ export default function RemindersRules() {
 								'cliezoo'
 							) }
 							type="number"
-							value={ String( editing?.max_count ?? 0 ) }
-							onChange={ ( value ) =>
+							value={
+								typed.max ?? String( editing?.max_count ?? 0 )
+							}
+							onChange={ ( value ) => {
+								setTyped( { ...typed, max: value } );
 								setEditing( {
 									...editing,
 									max_count: Number( value ) || 0,
-								} )
-							}
+								} );
+							} }
 						/>
 					</div>
 					{ !! target?.stop?.length && (
@@ -1054,6 +1141,34 @@ export default function RemindersRules() {
 									}
 								} }
 							/>
+							{ ( meta.data?.teams ?? [] ).length > 0 && (
+								<Select
+									label={ __(
+										'Also tell everyone in a team',
+										'cliezoo'
+									) }
+									placeholder={ __(
+										'Choose a team',
+										'cliezoo'
+									) }
+									items={ ( meta.data?.teams ?? [] ).map(
+										( one ) => ( {
+											id: `team:${ one.uid }`,
+											label: one.name,
+										} )
+									) }
+									selectedKey={ null }
+									onSelectionChange={ ( key ) => {
+										if ( key ) {
+											toggle(
+												'recipients',
+												String( key ),
+												true
+											);
+										}
+									} }
+								/>
+							) }
 						</div>
 					</fieldset>
 					<fieldset>

@@ -9,6 +9,7 @@
 import { Suspense, lazy, useCallback, useRef, useState } from 'react';
 import { __, _n, sprintf } from '@wordpress/i18n';
 import {
+	AppWindow,
 	ChevronRight,
 	Download,
 	FileText,
@@ -67,7 +68,17 @@ import {
 	type Upload as UploadRow,
 	type UploadTarget,
 } from './useUpload';
+import { embedsOn } from '../embeds/bits';
 import { Slot } from '../../packages/app/slot';
+// Adding an embed is a deliberate, occasional act, so the dialog
+// arrives when it is asked for rather than with every screen.
+const EmbedDialog = lazy( () =>
+	import(
+		/* webpackChunkName: "embed-dialog" */ '../embeds/EmbedDialog'
+	).then( ( m ) => ( {
+		default: m.EmbedDialog,
+	} ) )
+);
 
 const FileViewer = lazy(
 	() => import( /* webpackChunkName: "viewer" */ './FileViewer' )
@@ -98,6 +109,8 @@ interface Item {
 	kind: string;
 	uid: string;
 	label: string;
+	/** A line about it, where it has one. */
+	description?: string;
 	updated_at?: string | null;
 }
 
@@ -133,7 +146,7 @@ export interface FileBrowserProps {
 	/** Shown above the breadcrumb when the area is a tab rather than a page. */
 	intro?: string;
 	/**
-	 * Opened to add something ("+ New" → link): its dialog opens
+	 * Opened to add something ("+ New" → link or embed): its dialog opens
 	 * at once.
 	 */
 	ask?: string;
@@ -178,6 +191,10 @@ export function FileBrowser( {
 	const canUpload = can.add( user, 'files' );
 	const [ adding, setAdding ] = useState( false );
 	const [ linking, setLinking ] = useState( 'link' === ask );
+	const [ embedding, setEmbedding ] = useState( 'embed' === ask );
+	// Embeds are the team's to add: what shows in a frame is a choice
+	// about somebody else's site.
+	const canEmbed = embedsOn() && canUpload && 'staff' === user?.kind;
 	// The files around the one being looked at, for next and previous.
 	const [ around, setAround ] = useState< string[] >( [] );
 	const [ viewing, setViewing ] = useState< string | null >(
@@ -194,7 +211,7 @@ export function FileBrowser( {
 	const picker = useRef< HTMLInputElement >( null );
 	const tree = useRef< HTMLInputElement >( null );
 	const [ making, setMaking ] = useState<
-		'' | 'template'
+		'' | 'template' | 'board' | 'doc' | 'conversation'
 	>( '' );
 	const [ madeName, setMadeName ] = useState( '' );
 	const [ template, setTemplate ] = useState( '' );
@@ -310,6 +327,21 @@ export function FileBrowser( {
 					sharing: bringPeople,
 					...( folder ? { parent: folder } : scope ),
 				} );
+			} else if ( 'board' === making ) {
+				await api.post( '/boards', {
+					name,
+					...( folder ? { folder } : scope ),
+				} );
+			} else if ( 'doc' === making ) {
+				await api.post( '/docs', {
+					title: name,
+					...( folder ? { folder } : scope ),
+				} );
+			} else if ( 'conversation' === making ) {
+				await api.post( '/conversations', {
+					title: name,
+					...( folder ? { folder } : scope ),
+				} );
 			}
 			setMaking( '' );
 			refresh();
@@ -404,11 +436,18 @@ export function FileBrowser( {
 									const id = String( key );
 									if ( 'folder' === id ) {
 										setAdding( true );
+									} else if ( 'embed' === id ) {
+										setEmbedding( true );
 									} else if ( 'link' === id ) {
 										setLinking( true );
 									} else if ( 'tree' === id ) {
 										tree.current?.click();
-									} else if ( 'template' === id ) {
+									} else if (
+										'template' === id ||
+										'board' === id ||
+										'doc' === id ||
+										'conversation' === id
+									) {
 										setMadeName( '' );
 										setTemplate( '' );
 										setMaking( id );
@@ -418,7 +457,20 @@ export function FileBrowser( {
 									...( canFolder
 										? []
 										: [ 'folder', 'template', 'tree' ] ),
+									...( canEmbed ? [] : [ 'embed' ] ),
 									...( canUpload ? [] : [ 'link' ] ),
+									...( staff &&
+									can.toggle( user, 'create_boards' )
+										? []
+										: [ 'board' ] ),
+									...( staff &&
+									can.toggle( user, 'create_docs' )
+										? []
+										: [ 'doc' ] ),
+									...( staff &&
+									can.toggle( user, 'create_conversations' )
+										? []
+										: [ 'conversation' ] ),
 								] }
 							>
 								<MenuItem
@@ -448,6 +500,30 @@ export function FileBrowser( {
 								>
 									{ __( 'Link', 'cliezoo' ) }
 								</MenuItem>
+								<MenuItem
+									id="embed"
+									icon={ <AppWindow size={ 16 } /> }
+								>
+									{ __( 'Embed', 'cliezoo' ) }
+								</MenuItem>
+								<MenuItem
+									id="board"
+									icon={ <Kanban size={ 16 } /> }
+								>
+									{ __( 'Board', 'cliezoo' ) }
+								</MenuItem>
+								<MenuItem
+									id="doc"
+									icon={ <FileText size={ 16 } /> }
+								>
+									{ __( 'Doc', 'cliezoo' ) }
+								</MenuItem>
+								<MenuItem
+									id="conversation"
+									icon={ <MessagesSquare size={ 16 } /> }
+								>
+									{ __( 'Conversation', 'cliezoo' ) }
+								</MenuItem>
 							</Menu>
 						</MenuTrigger>
 					) }
@@ -456,6 +532,8 @@ export function FileBrowser( {
 						type="file"
 						multiple
 						className="sr-only"
+						// Reached from the menu, not as a tab stop of its own.
+						tabIndex={ -1 }
 						aria-label={ __(
 							'Choose a folder to upload',
 							'cliezoo'
@@ -479,6 +557,17 @@ export function FileBrowser( {
 							project: scope.project ?? '',
 						} }
 					/>
+					{ /* More ways to add files (picked from other storage), told where. */ }
+					<Slot
+						name="files.upload-menu"
+						variant="chip"
+						props={ {
+							folder,
+							client: scope.client ?? '',
+							project: scope.project ?? '',
+							canUpload,
+						} }
+					/>
 					{ canUpload && (
 						<Button
 							variant="primary"
@@ -488,19 +577,26 @@ export function FileBrowser( {
 							{ __( 'Upload', 'cliezoo' ) }
 						</Button>
 					) }
-					<input
-						ref={ picker }
-						type="file"
-						multiple
-						className="sr-only"
-						aria-label={ __( 'Choose files to upload', 'cliezoo' ) }
-						onChange={ ( event ) => {
-							if ( event.target.files?.length ) {
-								upload( fromPicker( event.target.files ) );
-							}
-							event.target.value = '';
-						} }
-					/>
+					{ canUpload && (
+						<input
+							ref={ picker }
+							type="file"
+							multiple
+							className="sr-only"
+							// Reached from Upload, not as a tab stop of its own.
+							tabIndex={ -1 }
+							aria-label={ __(
+								'Choose files to upload',
+								'cliezoo'
+							) }
+							onChange={ ( event ) => {
+								if ( event.target.files?.length ) {
+									upload( fromPicker( event.target.files ) );
+								}
+								event.target.value = '';
+							} }
+						/>
+					) }
 				</div>
 			</div>
 
@@ -560,8 +656,17 @@ export function FileBrowser( {
 										className="shrink-0 text-subtle"
 										aria-hidden="true"
 									/>
-									<span className="min-w-0 flex-1 truncate font-medium text-fg">
-										{ item.label }
+									<span className="min-w-0 flex-1">
+										<span className="block truncate font-medium text-fg">
+											{ item.label }
+										</span>
+										{ /* What it is about, as a doc says of
+										     itself (D-0172). */ }
+										{ !! item.description && (
+											<span className="block truncate text-xs text-muted">
+												{ item.description }
+											</span>
+										) }
 									</span>
 									<span className="text-xs text-subtle">
 										{ item.kind }
@@ -592,6 +697,12 @@ export function FileBrowser( {
 					title={
 						{
 							template: __( 'Folder from a template', 'cliezoo' ),
+							board: __( 'New board here', 'cliezoo' ),
+							doc: __( 'New doc here', 'cliezoo' ),
+							conversation: __(
+								'New conversation here',
+								'cliezoo'
+							),
 						}[ making ]
 					}
 					footer={ ( close ) => (
@@ -710,6 +821,17 @@ export function FileBrowser( {
 				onMade={ refresh }
 			/>
 
+			{ canEmbed && (
+				<Suspense fallback={ null }>
+					<EmbedDialog
+						key={ embedding ? 'open' : 'shut' }
+						isOpen={ embedding }
+						onOpenChange={ setEmbedding }
+						place={ target }
+						onSaved={ refresh }
+					/>
+				</Suspense>
+			) }
 
 			<AddLinkDialog
 				isOpen={ linking }

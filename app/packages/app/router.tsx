@@ -82,7 +82,7 @@ function history() {
 const GUEST_PATHS = /^\/(login|auth\/)/;
 
 // Token links stay reachable while signed in (they may be for another account).
-const TOKEN_PATHS = [ '/auth/invite/$token' ];
+const TOKEN_PATHS = [ '/auth/invite/$token', '/auth/verify-email/$token' ];
 
 /**
  * Builds the router from every registered route.

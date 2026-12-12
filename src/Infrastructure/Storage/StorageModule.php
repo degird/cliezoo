@@ -57,7 +57,7 @@ final class StorageModule extends BaseModule {
 					'url'                   => Field::url(),
 					'description'           => Field::longtext()->searchable(),
 					'extension'             => Field::text( 12 )->readonly()->filterable(),
-					'mime'                  => Field::text( 120 )->readonly()->filterable(),
+					'mime'                  => Field::text( 120 )->readonly()->filterable()->sortable(),
 					'size'                  => Field::bigint()->readonly()->sortable(),
 					'checksum_sha256'       => Field::text( 64 )->hidden(),
 					'storage_driver'        => Field::text( 20 )->default( 'local' )->readonly(),

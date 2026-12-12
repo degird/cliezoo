@@ -133,9 +133,8 @@ final class Serializer {
 		if ( '' !== $entity->series ) {
 			$out['number'] = $row['number'] ?? null;
 		}
-		$sees_finance = $actor->sees_finance();
 		foreach ( $entity->fields as $column => $field ) {
-			if ( $field->hidden || ( $field->finance && ! $sees_finance ) ) {
+			if ( ! $actor->sees_field( $entity, (string) $column, $field ) ) {
 				continue;
 			}
 			$key = $entity->input_key( $column );
@@ -234,10 +233,22 @@ final class Serializer {
 			$field = $entity->field( $column );
 			// Read-only and hidden columns are never written from input; financial
 			// columns only by people who may see them.
-			if ( ! $field || $field->readonly || $field->hidden || ( $field->finance && $actor && ! $actor->sees_finance() ) ) {
+			if ( ! $field || $field->readonly || $field->hidden || ( $actor && ! $actor->sees_field( $entity, $column, $field ) ) ) {
 				continue;
 			}
 			$data[ $column ] = self::sanitize( $field, $value );
+			// Money given with its currency keeps it. Only the amount was
+			// kept, so 5,000.00 EUR sent to a dollar deal was saved as
+			// 5,000.00 USD without a word (E-0134).
+			if ( 'money' === $field->type && is_array( $value ) && '' !== (string) ( $value['currency'] ?? '' ) ) {
+				$currency = self::sanitize( Field::currency(), $value['currency'] );
+				$own      = $entity->field( 'currency' );
+				// A currency given outright is the one asked for; a form
+				// changing it may still carry the old one in the amount.
+				if ( ! array_key_exists( 'currency', $input ) && $own && ! $own->readonly && ! $own->hidden ) {
+					$data['currency'] = $currency;
+				}
+			}
 		}
 		return $data;
 	}
@@ -293,7 +304,9 @@ final class Serializer {
 			case 'bool':
 				return $value ? 1 : 0;
 			case 'date':
-				return 1 === preg_match( '/^\d{4}-\d{2}-\d{2}$/', (string) $value ) ? (string) $value : null;
+				// A real day, not only its shape: 2026-02-30 was kept by
+				// MySQL as 0000-00-00.
+				return 1 === preg_match( '/^(\d{4})-(\d{2})-(\d{2})$/', (string) $value, $day ) && checkdate( (int) $day[2], (int) $day[3], (int) $day[1] ) ? (string) $value : null;
 			case 'datetime':
 				return self::to_mysql( $value );
 			case 'json':

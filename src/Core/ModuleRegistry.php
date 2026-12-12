@@ -1,6 +1,6 @@
 <?php
 /**
- * Registry of built-in and third-party modules.
+ * Registry of Free, Pro and third-party modules.
  *
  * @package Cliezoo
  */

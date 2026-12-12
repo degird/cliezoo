@@ -487,7 +487,7 @@ export default function MyWork( { limit = 8 }: { limit?: number } ) {
 		<p className="mb-1 flex items-center gap-2 rounded-md bg-sunken px-2 py-1.5 text-sm">
 			<Timer
 				size={ 16 }
-				className="shrink-0 text-accent"
+				className="shrink-0 text-accent-fg"
 				aria-hidden="true"
 			/>
 			<span className="min-w-0 flex-1 truncate">
@@ -499,7 +499,7 @@ export default function MyWork( { limit = 8 }: { limit?: number } ) {
 			</span>
 			<Link
 				{ ...linkOf( '/time' ) }
-				className="shrink-0 text-xs text-accent hover:underline"
+				className="shrink-0 text-xs text-accent-fg hover:underline"
 			>
 				{ __( 'Open', 'cliezoo' ) }
 			</Link>
@@ -514,7 +514,7 @@ export default function MyWork( { limit = 8 }: { limit?: number } ) {
 						title={ __( 'Nothing is waiting on you', 'cliezoo' ) }
 					>
 						{ __(
-							'To-dos and reminders given to you show up here.',
+							'Tasks, to-dos and requests given to you show up here.',
 							'cliezoo'
 						) }
 					</EmptyState>

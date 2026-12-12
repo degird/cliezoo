@@ -66,7 +66,32 @@ final class Installer {
 		 * @param Plugin $plugin Plugin.
 		 */
 		do_action( 'cliezoo_installed', $plugin );
-		set_transient( 'cliezoo_flush_rewrites', 1, HOUR_IN_SECONDS );
+		// Before the app's addresses are added to the rewrite rules: one that
+		// a page, post or another plugin already uses moves to a free one.
+		\Cliezoo\Core\App\AppRouter::claim_bases();
+		\Cliezoo\Core\App\AppRouter::ask_for_flush();
+	}
+
+	/**
+	 * Small options read on every request, kept with the ones WordPress
+	 * loads in one query.
+	 *
+	 * An option that is missing costs its own query on every page of the
+	 * site when there is no persistent object cache, before WordPress
+	 * remembers for the rest of that request that it is not there. These
+	 * three are read on every request and are tiny, so they are kept,
+	 * empty, from the start. Runs at every migration; does nothing once
+	 * they exist. (The few options Cliezoo autoloads are a budget,
+	 * Blueprint §18.1 r9: this stays inside it.)
+	 *
+	 * @return void
+	 */
+	public static function autoload_hot_options(): void {
+		// Read at boot, at `init` and when a request is parsed; an empty
+		// array is what each of them reads a missing option as.
+		foreach ( array( 'cliezoo_modules_off', \Cliezoo\Core\App\AppRouter::OPTION, \Cliezoo\Core\App\PortalDomain::OPTION ) as $name ) {
+			add_option( $name, array(), '', true );
+		}
 	}
 
 	/**

@@ -143,7 +143,7 @@ final class Members {
 				$role = $this->client_role( (int) $member['id'], $active, $role );
 			}
 			/**
-			 * Team ids of a member (teams, from add-ons).
+			 * Team ids of a member (Pro teams).
 			 *
 			 * @param int[] $teams     Team ids.
 			 * @param int   $member_id Member id.
@@ -178,8 +178,8 @@ final class Members {
 		if ( ! $this->plugin->entities()->has( 'contacts' ) ) {
 			return $fallback;
 		}
-		$table = esc_sql( $this->plugin->entities()->get( 'contacts' )->table() );
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name from code.
+		$table = $this->plugin->entities()->get( 'contacts' )->table();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table name from code.
 		$role = (string) $wpdb->get_var( $wpdb->prepare( "SELECT portal_role FROM {$table} WHERE member_id = %d AND client_id = %d AND portal_status = 'active' AND deleted_at IS NULL ORDER BY id LIMIT 1", $member_id, $client_id ) );
 		return in_array( $role, Roles::CLIENT_ROLES, true ) ? $role : $fallback;
 	}
@@ -195,10 +195,10 @@ final class Members {
 		if ( ! $this->plugin->entities()->has( 'contacts' ) ) {
 			return array();
 		}
-		$table   = esc_sql( $this->plugin->entities()->get( 'contacts' )->table() );
-		$clients = esc_sql( $this->plugin->entities()->get( 'clients' )->table() );
+		$table   = $this->plugin->entities()->get( 'contacts' )->table();
+		$clients = $this->plugin->entities()->get( 'clients' )->table();
 		// A client in the trash is nobody's company to look at any more.
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table names from code.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table names from code.
 		$ids = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT c.client_id FROM {$table} c JOIN {$clients} k ON k.id = c.client_id AND k.deleted_at IS NULL WHERE c.member_id = %d AND c.portal_status = 'active' AND c.deleted_at IS NULL AND c.client_id IS NOT NULL", $member_id ) );
 		return array_map( 'intval', (array) $ids );
 	}

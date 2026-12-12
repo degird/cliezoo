@@ -2,12 +2,14 @@
  * Activity timeline for a record (who changed what, old → new) or for a
  * client / project (everything that happened inside it).
  */
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
+import { Link } from '@tanstack/react-router';
 import { __, sprintf } from '@wordpress/i18n';
 import { ArrowRight, History, ListPlus } from 'lucide-react';
 import {
 	api,
 	formatDate,
+	formatMoney,
 	formatRelative,
 	formatTime,
 	getBoot,
@@ -25,10 +27,91 @@ import {
 	toast,
 } from '@cliezoo/ui';
 import { humanise } from '../list/cells';
+import { recordPath } from '../registry';
+
+/**
+ * The local day an item happened on, as YYYY-MM-DD, so a feed is read a
+ * day at a time (E-0200).
+ *
+ * @param iso When it happened.
+ */
+export function dayOf( iso: string ): string {
+	const when = new Date( iso );
+	const pad = ( n: number ) => String( n ).padStart( 2, '0' );
+	return `${ when.getFullYear() }-${ pad( when.getMonth() + 1 ) }-${ pad(
+		when.getDate()
+	) }`;
+}
+
+/**
+ * A day's heading: "Today", "Yesterday", or the date.
+ *
+ * @param day YYYY-MM-DD.
+ * @param now The moment it is read (tests).
+ */
+export function dayHeading( day: string, now: Date = new Date() ): string {
+	const today = dayOf( now.toISOString() );
+	const yesterday = new Date( now );
+	yesterday.setDate( yesterday.getDate() - 1 );
+	if ( day === today ) {
+		return __( 'Today', 'cliezoo' );
+	}
+	if ( day === dayOf( yesterday.toISOString() ) ) {
+		return __( 'Yesterday', 'cliezoo' );
+	}
+	return formatDate( day );
+}
+
+/**
+ * Items in runs of one day each, newest first as they came.
+ *
+ * @param items The feed's items.
+ */
+export function byDay(
+	items: Activity[]
+): Array< { day: string; items: Activity[] } > {
+	const out: Array< { day: string; items: Activity[] } > = [];
+	for ( const item of items ) {
+		const day = dayOf( item.created_at );
+		const last = out[ out.length - 1 ];
+		if ( last && last.day === day ) {
+			last.items.push( item );
+		} else {
+			out.push( { day, items: [ item ] } );
+		}
+	}
+	return out;
+}
+
+/**
+ * Words for an action on its chip.
+ *
+ * @param action The action.
+ */
+function actionLabel( action: string ): string {
+	switch ( action ) {
+		case 'created':
+			return __( 'Created', 'cliezoo' );
+		case 'updated':
+			return __( 'Changed', 'cliezoo' );
+		case 'status_changed':
+			return __( 'Status', 'cliezoo' );
+		case 'trashed':
+			return __( 'Trashed', 'cliezoo' );
+		case 'restored':
+			return __( 'Restored', 'cliezoo' );
+		case 'archived':
+			return __( 'Archived', 'cliezoo' );
+		default:
+			return humanise( action );
+	}
+}
 
 interface Change {
 	from: unknown;
 	to: unknown;
+	/** What a money change is in, so it reads as money. */
+	currency?: string;
 }
 
 export interface Activity {
@@ -59,9 +142,13 @@ export interface ActivityFeedProps {
 	member?: string;
 }
 
-function show( value: unknown ): string {
+export function show( value: unknown, currency = '' ): string {
 	if ( value === null || value === undefined || value === '' ) {
 		return __( '(empty)', 'cliezoo' );
+	}
+	// Money is said as money: "150000" was a £1,500.00 deal (E-0200).
+	if ( '' !== currency && typeof value === 'number' ) {
+		return formatMoney( value, currency );
 	}
 	if ( typeof value === 'boolean' ) {
 		return value ? __( 'Yes', 'cliezoo' ) : __( 'No', 'cliezoo' );
@@ -264,6 +351,31 @@ function ActivityTodo( {
 	);
 }
 
+/**
+ * The record an item is about, as a chip: its kind and name, a link when
+ * it has a page.
+ *
+ * @param root0        Props.
+ * @param root0.object The record.
+ */
+function ObjectChip( { object }: { object: Activity[ 'object' ] } ) {
+	const path = object.uid ? recordPath( object.type, object.uid ) : '';
+	const inner = (
+		<>
+			<span className="text-subtle">{ humanise( object.type ) }</span>{ ' ' }
+			<span>{ object.label }</span>
+		</>
+	);
+	const look = 'rounded border border-line px-1.5 py-0.5 text-xs text-muted';
+	return path ? (
+		<Link to={ path as never } className={ `${ look } hover:text-fg` }>
+			{ inner }
+		</Link>
+	) : (
+		<span className={ look }>{ inner }</span>
+	);
+}
+
 export default function ActivityFeed( {
 	objectType,
 	uid,
@@ -312,83 +424,96 @@ export default function ActivityFeed( {
 	}
 	return (
 		<div>
-			<ol className="relative space-y-4 border-s border-line ps-6">
-				{ items.map( ( item ) => (
-					<li key={ item.uid } className="relative">
-						<span className="absolute -start-[2.05rem] top-0">
-							<Avatar
-								name={ item.actor?.label ?? '•' }
-								size="sm"
-							/>
-						</span>
-						<p className="text-sm text-fg">
-							{ sentence( item ) }
-							{ showObject && item.object.label && (
-								<>
-									{ ' · ' }
-									<span className="text-muted">
-										{ item.object.label }
-									</span>
-								</>
-							) }
-						</p>
-						{ item.changes &&
-							Object.keys( item.changes ).length > 0 && (
-								<ul className="mt-1.5 space-y-1 text-sm">
-									{ Object.entries( item.changes ).map(
-										( [ key, change ] ) => (
-											<li
-												key={ key }
-												className="flex flex-wrap items-center gap-1.5 text-muted"
-											>
-												<span className="font-medium text-fg">
-													{ humanise( key ) }
-												</span>
-												<span className="line-through decoration-subtle">
-													{ show( change.from ) }
-												</span>
-												<ArrowRight
-													size={ 12 }
-													aria-label={ __(
-														'changed to',
-														'cliezoo'
-													) }
-													className="rtl:rotate-180"
-												/>
-												<span className="text-fg">
-													{ show( change.to ) }
-												</span>
-											</li>
-										)
-									) }
-								</ul>
-							) }
-						<p className="mt-0.5 text-xs text-subtle">
-							<time
-								dateTime={ item.created_at }
-								title={ `${ formatDate( item.created_at ) } ${ formatTime( item.created_at ) }` }
-							>
-								{ formatRelative( item.created_at ) }
-							</time>
-						</p>
-						{ canTodo &&
-							( () => {
-								const target = todoTarget( item, {
-									objectType,
-									uid,
-									client,
-									project,
-								} );
-								return target ? (
-									<ActivityTodo
-										item={ item }
-										target={ target }
+			{ byDay( items ).map( ( group ) => (
+				<Fragment key={ group.day }>
+					<h3 className="mb-2 mt-4 text-xs font-semibold uppercase tracking-wide text-subtle first:mt-0">
+						{ dayHeading( group.day ) }
+					</h3>
+					<ol className="relative space-y-4 border-s border-line ps-6">
+						{ group.items.map( ( item ) => (
+							<li key={ item.uid } className="relative">
+								<span className="absolute -start-[2.05rem] top-0">
+									<Avatar
+										name={ item.actor?.label ?? '•' }
+										size="sm"
 									/>
-								) : null;
-							} )() }
-					</li>
-				) ) }
-			</ol>
+								</span>
+								<p className="flex flex-wrap items-center gap-1.5 text-sm text-fg">
+									<span>{ sentence( item ) }</span>
+									{ /* What kind of thing happened, and to which
+							     record, as chips (E-0200). */ }
+									<span className="rounded bg-surface px-1.5 py-0.5 text-xs text-muted">
+										{ actionLabel( item.action ) }
+									</span>
+									{ showObject && item.object.label && (
+										<ObjectChip object={ item.object } />
+									) }
+								</p>
+								{ item.changes &&
+									Object.keys( item.changes ).length > 0 && (
+										<ul className="mt-1.5 space-y-1 text-sm">
+											{ Object.entries(
+												item.changes
+											).map( ( [ key, change ] ) => (
+												<li
+													key={ key }
+													className="flex flex-wrap items-center gap-1.5 text-muted"
+												>
+													<span className="font-medium text-fg">
+														{ humanise( key ) }
+													</span>
+													<span className="line-through decoration-subtle">
+														{ show(
+															change.from,
+															change.currency
+														) }
+													</span>
+													<ArrowRight
+														size={ 12 }
+														aria-label={ __(
+															'changed to',
+															'cliezoo'
+														) }
+														className="rtl:rotate-180"
+													/>
+													<span className="text-fg">
+														{ show(
+															change.to,
+															change.currency
+														) }
+													</span>
+												</li>
+											) ) }
+										</ul>
+									) }
+								<p className="mt-0.5 text-xs text-subtle">
+									<time
+										dateTime={ item.created_at }
+										title={ `${ formatDate( item.created_at ) } ${ formatTime( item.created_at ) }` }
+									>
+										{ formatRelative( item.created_at ) }
+									</time>
+								</p>
+								{ canTodo &&
+									( () => {
+										const target = todoTarget( item, {
+											objectType,
+											uid,
+											client,
+											project,
+										} );
+										return target ? (
+											<ActivityTodo
+												item={ item }
+												target={ target }
+											/>
+										) : null;
+									} )() }
+							</li>
+						) ) }
+					</ol>
+				</Fragment>
+			) ) }
 			{ list.hasNextPage && (
 				<Button
 					className="mt-4"

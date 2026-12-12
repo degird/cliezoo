@@ -4,8 +4,14 @@
  */
 import { createContext, useContext } from 'react';
 import { __ } from '@wordpress/i18n';
-import { api, formatMoney, keepPreviousData, useQuery } from '@cliezoo/data';
-import { hours } from './hours';
+import {
+	api,
+	formatMoney,
+	keepPreviousData,
+	todayHere,
+	useQuery,
+} from '@cliezoo/data';
+import { hours } from '../time/hours';
 
 export type Range =
 	| 'today'
@@ -62,24 +68,6 @@ export interface MetricInfo {
 	label: string;
 	group: string;
 	ranged: boolean;
-}
-
-export interface HealthPart {
-	key: string;
-	label: string;
-	weight: number;
-	measured: boolean;
-	score: number | null;
-	value: string;
-	explain: string;
-}
-
-export interface Health {
-	score: number | null;
-	grade: '' | 'good' | 'fair' | 'poor';
-	/** The score as a letter, A to F; empty when nothing is measured. */
-	letter: '' | 'A' | 'B' | 'C' | 'D' | 'F';
-	parts: HealthPart[];
 }
 
 export interface Period {
@@ -146,6 +134,80 @@ export function cardsOf( layout: Dashboard[ 'layout' ] ): Card[] {
 }
 
 /**
+ * The grid the cards sit in: one column on a phone, two on a tablet, six
+ * on a wide screen, so a small card is a third of a row there, a wide one
+ * half and a full-width one all of it.
+ */
+export const CARD_GRID = 'grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-6';
+
+/** How many columns each size takes, at each width that has columns. */
+const TAKES: Record<
+	'md' | 'xl',
+	{ columns: number; sm: number; md: number; lg: number }
+> = {
+	md: { columns: 2, sm: 1, md: 2, lg: 2 },
+	xl: { columns: 6, sm: 2, md: 3, lg: 6 },
+};
+
+// Written out whole, by how many columns: Tailwind finds a class by
+// reading the source, so one put together at run time never exists.
+const CLASSES: Record< 'md' | 'xl', string[] > = {
+	md: [ '', '', 'md:col-span-2' ],
+	xl: [
+		'',
+		'xl:col-span-1',
+		'xl:col-span-2',
+		'xl:col-span-3',
+		'xl:col-span-4',
+		'xl:col-span-5',
+		'xl:col-span-6',
+	],
+};
+
+/**
+ * How many columns each card takes at one width, in order. A card that
+ * would not fit on what is left of a row starts the next one, and the card
+ * before it widens to the end of its row, so no size anybody picks leaves
+ * a hole — and the order they put the cards in is kept.
+ *
+ * @param sizes The cards' sizes, in order.
+ * @param at    The width.
+ */
+function packed( sizes: Size[], at: 'md' | 'xl' ): number[] {
+	const { columns, ...takes } = TAKES[ at ];
+	const spans: number[] = [];
+	let used = 0;
+	sizes.forEach( ( size ) => {
+		const span = Math.min( takes[ size ] ?? takes.sm, columns );
+		if ( used && used + span > columns ) {
+			spans[ spans.length - 1 ] += columns - used;
+			used = 0;
+		}
+		spans.push( span );
+		used = ( used + span ) % columns;
+	} );
+	if ( used && spans.length ) {
+		spans[ spans.length - 1 ] += columns - used;
+	}
+	return spans;
+}
+
+/**
+ * Each card's column classes in `CARD_GRID`, in order.
+ *
+ * @param sizes The sizes of the cards that are shown, in order.
+ */
+export function cardSpans( sizes: Size[] ): string[] {
+	const md = packed( sizes, 'md' );
+	const xl = packed( sizes, 'xl' );
+	return sizes.map( ( _, index ) =>
+		[ CLASSES.md[ md[ index ] ], CLASSES.xl[ xl[ index ] ] ]
+			.filter( Boolean )
+			.join( ' ' )
+	);
+}
+
+/**
  * The numbers asked for, for a period.
  *
  * @param keys   Metric keys.
@@ -208,23 +270,13 @@ export function useCatalog() {
 	} );
 }
 
-export function useHealth() {
-	return useQuery( {
-		queryKey: [ 'dashboard', 'health' ],
-		queryFn: async () =>
-			( await api.get< Health >( '/dashboard/health' ) ).data,
-	} );
-}
-
 /**
- * Today in the site's calendar, as the browser sees it (Y-m-d).
+ * Today where the workspace is (Y-m-d), the day the server's overdue tile
+ * counts by. The browser's own day put the late list and Upcoming on a
+ * different day from the tile around midnight (F-0087).
  */
 export function today(): string {
-	const now = new Date();
-	const pad = ( n: number ) => String( n ).padStart( 2, '0' );
-	return `${ now.getFullYear() }-${ pad( now.getMonth() + 1 ) }-${ pad(
-		now.getDate()
-	) }`;
+	return todayHere();
 }
 
 /**
@@ -247,14 +299,18 @@ export function localDay( at: string | Date ): string {
 }
 
 /**
- * A day some days from today, local (Y-m-d).
+ * A day some days from the workspace's today (Y-m-d). Counted from the
+ * browser's day, Upcoming started on one day and ended on the other, so it
+ * was thirteen or fifteen days long near midnight (F-0087).
  *
  * @param days How many days on (or back, when negative).
  */
 export function daysFromToday( days: number ): string {
-	const day = new Date();
-	day.setDate( day.getDate() + days );
-	return localDay( day );
+	const [ y, m, d ] = today().split( '-' ).map( Number );
+	// At noon UTC, so no clock change can move it to another day.
+	const day = new Date( Date.UTC( y, m - 1, d, 12 ) );
+	day.setUTCDate( day.getUTCDate() + days );
+	return day.toISOString().slice( 0, 10 );
 }
 
 /**
@@ -339,18 +395,4 @@ export function change( metric: Metric ): {
 	};
 }
 
-/**
- * An app path, possibly with a query ("/tasks?task=…"), as a link.
- *
- * @param path The path.
- */
-export function linkOf( path: string ): {
-	to: string;
-	search?: Record< string, string >;
-} {
-	const [ to, query ] = path.split( '?' );
-	if ( ! query ) {
-		return { to };
-	}
-	return { to, search: Object.fromEntries( new URLSearchParams( query ) ) };
-}
+export { linkOf } from '@cliezoo/data';

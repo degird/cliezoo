@@ -436,6 +436,19 @@ final class Metrics {
 	}
 
 	/**
+	 * A period's bound (a UTC datetime) as the studio's day, for comparing
+	 * with a date column: cut to its first ten characters it was the UTC
+	 * date, and a site ahead of UTC counted yesterday as today.
+	 *
+	 * @param string $utc A UTC datetime.
+	 * @return string Y-m-d, in the site's timezone.
+	 */
+	public static function day( string $utc ): string {
+		$at = strtotime( $utc . ' UTC' );
+		return false === $at ? substr( $utc, 0, 10 ) : wp_date( 'Y-m-d', $at );
+	}
+
+	/**
 	 * A period: where it starts and ends, and the one before it, as UTC
 	 * datetimes (the end excluded), worked out in the site's timezone.
 	 *

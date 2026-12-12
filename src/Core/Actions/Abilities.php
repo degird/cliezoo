@@ -204,6 +204,14 @@ final class Abilities {
 						}
 					},
 					'meta'                => array(
+						// Where WordPress (6.9) and the MCP Adapter read the
+						// hints: kept only at the top level, "destructive"
+						// never reached the AI app (G-0561).
+						'annotations'   => array(
+							'readonly'    => (bool) $meta['readonly'],
+							'destructive' => (bool) $meta['destructive'],
+							'idempotent'  => (bool) $meta['idempotent'],
+						),
 						'readonly'      => (bool) $meta['readonly'],
 						'destructive'   => (bool) $meta['destructive'],
 						'idempotent'    => (bool) $meta['idempotent'],

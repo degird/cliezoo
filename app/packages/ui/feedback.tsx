@@ -2,7 +2,7 @@
  * Feedback and display primitives: toasts, spinner, skeleton, empty state,
  * alert, badge, avatar, keyboard hint.
  */
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { __ } from '@wordpress/i18n';
 import { create } from 'zustand';
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
@@ -17,6 +17,7 @@ export interface ToastItem {
 	tone: ToastTone;
 	message: string;
 	action?: { label: string; onAction: () => void };
+	/** Milliseconds shown; 0 stays until it is dismissed. */
 	timeout: number;
 }
 
@@ -131,15 +132,30 @@ const TONE_ICON: Record< ToastTone, ReactNode > = {
 
 function ToastView( { item }: { item: ToastItem } ) {
 	const dismiss = useToasts( ( s ) => s.dismiss );
+	// Held while the pointer or the keyboard is on it, so nobody loses an
+	// Undo while reaching for it (WCAG 2.2.1); a timeout of 0 stays until
+	// it is dismissed.
+	const [ held, setHeld ] = useState( false );
 	useEffect( () => {
+		if ( held || item.timeout <= 0 ) {
+			return;
+		}
 		const timer = window.setTimeout(
 			() => dismiss( item.id ),
 			item.timeout
 		);
 		return () => window.clearTimeout( timer );
-	}, [ item.id, item.timeout, dismiss ] );
+	}, [ item.id, item.timeout, dismiss, held ] );
 	return (
 		<div
+			onMouseEnter={ () => setHeld( true ) }
+			onMouseLeave={ () => setHeld( false ) }
+			onFocus={ () => setHeld( true ) }
+			onBlur={ ( event ) => {
+				if ( ! event.currentTarget.contains( event.relatedTarget ) ) {
+					setHeld( false );
+				}
+			} }
 			role={ item.tone === 'error' ? 'alert' : 'status' }
 			className="pointer-events-auto flex w-full items-start gap-3 rounded-lg border border-line bg-raised p-3 text-sm text-fg shadow-lg"
 		>
@@ -178,7 +194,7 @@ export function Toaster() {
 		<section
 			aria-label={ __( 'Notifications', 'cliezoo' ) }
 			aria-live="polite"
-			className="pointer-events-none fixed inset-x-3 bottom-20 z-[60] flex flex-col items-center gap-2 sm:inset-x-auto sm:bottom-4 sm:end-4 sm:w-96 sm:items-end"
+			className="cz-toaster pointer-events-none fixed inset-x-3 bottom-20 z-[60] flex flex-col items-center gap-2 sm:inset-x-auto sm:bottom-4 sm:end-4 sm:w-96 sm:items-end"
 		>
 			{ toasts.map( ( item ) => (
 				<ToastView key={ item.id } item={ item } />
@@ -418,14 +434,17 @@ export function Badge( {
  * @param root0.src
  * @param root0.size
  * @param root0.color
+ * @param root0.initials Letters chosen for it, used instead of the name's.
  */
 export function Avatar( {
 	name,
+	initials: chosen,
 	src,
 	size = 'md',
 	color,
 }: {
 	name: string;
+	initials?: string;
 	src?: string;
 	size?: 'xs' | 'sm' | 'md' | 'lg';
 	color?: string;
@@ -436,12 +455,15 @@ export function Avatar( {
 		md: 'size-8 text-xs',
 		lg: 'size-12 text-base',
 	}[ size ];
-	const initials = name
-		.split( /\s+/ )
-		.filter( Boolean )
-		.slice( 0, 2 )
-		.map( ( part ) => part[ 0 ]?.toUpperCase() )
-		.join( '' );
+	// Letters somebody chose win over the ones worked out from the name.
+	const initials = chosen?.trim()
+		? chosen.trim().slice( 0, 3 ).toUpperCase()
+		: name
+				.split( /\s+/ )
+				.filter( Boolean )
+				.slice( 0, 2 )
+				.map( ( part ) => part[ 0 ]?.toUpperCase() )
+				.join( '' );
 	return (
 		<span
 			className={ cx(

@@ -17,12 +17,14 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /**
  * The twenty industries of cliezoo.md §6.38 and what each one starts with:
- * project categories, and the folders a new client and a new project get.
+ * project categories, the folders a new client and a new project get, a
+ * sales pipeline in the industry's own words, and a board list template
+ * for how its work moves (E-0383).
  *
  * Presets only ever add. A category the workspace already has is left as
- * it is, and folder lists are replaced only while they are still the
- * built-in ones, so running the wizard again never undoes somebody's work.
- * Pipelines (§6.40) arrive with the sales module in a later milestone.
+ * it is, folder lists are replaced only while they are still the built-in
+ * ones, and a pipeline or list template of the same name is never made
+ * twice, so running the wizard again never undoes somebody's work.
  */
 final class IndustryPresets {
 
@@ -102,7 +104,7 @@ final class IndustryPresets {
 	 * What an industry starts with.
 	 *
 	 * @param string $industry Industry slug.
-	 * @return array{categories: array<int, array{0: string, 1: string}>, client_folders: string[], project_folders: string[]}
+	 * @return array{categories: array<int, array{0: string, 1: string}>, client_folders: string[], project_folders: string[], pipeline?: array<int, array{0: string, 1: string, 2: int}>, lists?: string[]}
 	 */
 	public static function preset( string $industry ): array {
 		$preset = array(
@@ -255,14 +257,99 @@ final class IndustryPresets {
 				$preset['project_folders'] = array( __( 'Product photos', 'cliezoo' ), __( 'Listings', 'cliezoo' ), __( 'Launch', 'cliezoo' ) );
 				break;
 		}
+		if ( isset( self::labels()[ $industry ] ) && 'other' !== $industry ) {
+			$preset['pipeline'] = self::stages( $industry );
+			$preset['lists']    = self::work( $industry );
+		}
 		return $preset;
+	}
+
+	/**
+	 * The stages of an industry's sales pipeline: name, what it means
+	 * (open, won, lost) and how often deals there close.
+	 *
+	 * @param string $industry Industry slug.
+	 * @return array<int, array{0: string, 1: string, 2: int}>
+	 */
+	public static function stages( string $industry ): array {
+		switch ( $industry ) {
+			case 'accounting':
+			case 'legal':
+				$open = array( __( 'Enquiry', 'cliezoo' ), __( 'Consultation', 'cliezoo' ), __( 'Engagement letter sent', 'cliezoo' ) );
+				break;
+			case 'real_estate':
+				$open = array( __( 'Enquiry', 'cliezoo' ), __( 'Viewing', 'cliezoo' ), __( 'Offer', 'cliezoo' ), __( 'Under contract', 'cliezoo' ) );
+				break;
+			case 'construction':
+			case 'home_field_services':
+				$open = array( __( 'Enquiry', 'cliezoo' ), __( 'Site visit', 'cliezoo' ), __( 'Quote sent', 'cliezoo' ) );
+				break;
+			case 'healthcare':
+			case 'wellness':
+			case 'education':
+				$open = array( __( 'Enquiry', 'cliezoo' ), __( 'First session booked', 'cliezoo' ), __( 'Plan agreed', 'cliezoo' ) );
+				break;
+			case 'events':
+			case 'hospitality':
+			case 'photography_videography':
+				$open = array( __( 'Enquiry', 'cliezoo' ), __( 'Date held', 'cliezoo' ), __( 'Quote sent', 'cliezoo' ), __( 'Deposit asked', 'cliezoo' ) );
+				break;
+			case 'recruiting':
+				$open = array( __( 'New role', 'cliezoo' ), __( 'Terms sent', 'cliezoo' ), __( 'Candidates shortlisted', 'cliezoo' ) );
+				break;
+			case 'manufacturing':
+			case 'retail_ecommerce':
+				$open = array( __( 'Enquiry', 'cliezoo' ), __( 'Sample or quote', 'cliezoo' ), __( 'Order agreed', 'cliezoo' ) );
+				break;
+			default:
+				$open = array( __( 'Lead in', 'cliezoo' ), __( 'Discovery call', 'cliezoo' ), __( 'Proposal sent', 'cliezoo' ), __( 'Negotiating', 'cliezoo' ) );
+		}
+		$out   = array();
+		$count = count( $open );
+		foreach ( $open as $at => $name ) {
+			// Further along, more likely to close: 10% at the start, up to
+			// 70% just before it is won.
+			$out[] = array( $name, 'open', (int) round( 10 + 60 * $at / max( 1, $count - 1 ) ) );
+		}
+		$out[] = array( __( 'Won', 'cliezoo' ), 'won', 100 );
+		$out[] = array( __( 'Lost', 'cliezoo' ), 'lost', 0 );
+		return $out;
+	}
+
+	/**
+	 * The lists a board for an industry's work starts with; the last one
+	 * is where finished work goes.
+	 *
+	 * @param string $industry Industry slug.
+	 * @return string[]
+	 */
+	public static function work( string $industry ): array {
+		switch ( $industry ) {
+			case 'marketing_design':
+			case 'creative_services':
+			case 'photography_videography':
+				return array( __( 'Brief', 'cliezoo' ), __( 'In progress', 'cliezoo' ), __( 'With the client', 'cliezoo' ), __( 'Changes', 'cliezoo' ), __( 'Delivered', 'cliezoo' ) );
+			case 'it_services':
+			case 'app_web_development':
+				return array( __( 'Backlog', 'cliezoo' ), __( 'To do', 'cliezoo' ), __( 'In progress', 'cliezoo' ), __( 'Review', 'cliezoo' ), __( 'Done', 'cliezoo' ) );
+			case 'accounting':
+			case 'legal':
+				return array( __( 'Waiting on the client', 'cliezoo' ), __( 'Working on it', 'cliezoo' ), __( 'Checking', 'cliezoo' ), __( 'Filed', 'cliezoo' ) );
+			case 'construction':
+			case 'home_field_services':
+				return array( __( 'Booked', 'cliezoo' ), __( 'On site', 'cliezoo' ), __( 'Snagging', 'cliezoo' ), __( 'Signed off', 'cliezoo' ) );
+			case 'recruiting':
+				return array( __( 'Sourcing', 'cliezoo' ), __( 'Interviewing', 'cliezoo' ), __( 'Offer', 'cliezoo' ), __( 'Placed', 'cliezoo' ) );
+			default:
+				return array( __( 'To do', 'cliezoo' ), __( 'Doing', 'cliezoo' ), __( 'Waiting', 'cliezoo' ), __( 'Done', 'cliezoo' ) );
+		}
 	}
 
 	/**
 	 * Adds what an industry starts with to the workspace.
 	 *
 	 * @param string $industry Industry slug.
-	 * @return array{categories: string[], client_folders: bool, project_folders: bool} What changed.
+	 * @return array{categories: string[], client_folders: bool, project_folders: bool, pipeline: bool, list_template: bool} What changed.
 	 */
 	public function apply( string $industry ): array {
 		$preset  = self::preset( $industry );
@@ -270,7 +357,25 @@ final class IndustryPresets {
 			'categories'      => array(),
 			'client_folders'  => false,
 			'project_folders' => false,
+			'pipeline'        => false,
+			'list_template'   => false,
 		);
+		$label   = self::labels()[ $industry ] ?? '';
+		$modules = $this->plugin->active_modules();
+		if ( ! empty( $preset['pipeline'] ) && isset( $modules['deals'] ) && $this->plugin->entities()->has( 'pipeline_stages' ) ) {
+			$changed['pipeline'] = $this->add_pipeline(
+				/* translators: %s: an industry, e.g. "Legal". */
+				sprintf( __( '%s sales', 'cliezoo' ), $label ),
+				(array) $preset['pipeline']
+			);
+		}
+		if ( ! empty( $preset['lists'] ) && isset( $modules['boards'] ) && $this->plugin->entities()->has( 'list_templates' ) ) {
+			$changed['list_template'] = $this->add_lists(
+				/* translators: %s: an industry, e.g. "Legal". */
+				sprintf( __( '%s work', 'cliezoo' ), $label ),
+				(array) $preset['lists']
+			);
+		}
 		if ( $preset['categories'] && $this->plugin->entities()->has( 'taxonomy_terms' ) ) {
 			$lists    = $this->plugin->get( \Cliezoo\Platform\Taxonomies\Taxonomies::class );
 			$existing = array_column( $lists->values( 'project_category' ), 'value' );
@@ -310,5 +415,71 @@ final class IndustryPresets {
 			}
 		}
 		return $changed;
+	}
+
+	/**
+	 * Makes a pipeline with its stages, unless one of that name is there.
+	 * It is where new deals go only when the workspace has no pipeline yet.
+	 *
+	 * @param string                                          $name   Pipeline name.
+	 * @param array<int, array{0: string, 1: string, 2: int}> $stages Stages.
+	 * @return bool Whether it was made.
+	 */
+	private function add_pipeline( string $name, array $stages ): bool {
+		$pipelines = $this->plugin->service( 'pipelines' )->repository();
+		if ( $pipelines->first( array( 'name' => $name ) ) ) {
+			return false;
+		}
+		$first = ! $pipelines->first( array() );
+		$made  = $pipelines->insert(
+			array(
+				'name'       => $name,
+				'is_default' => $first ? 1 : 0,
+				'position'   => 0,
+			)
+		);
+		$repo  = $this->plugin->service( 'pipeline_stages' )->repository();
+		foreach ( array_values( $stages ) as $at => $stage ) {
+			$repo->insert(
+				array(
+					'pipeline_id' => (int) $made['id'],
+					'name'        => (string) $stage[0],
+					'kind'        => (string) $stage[1],
+					'probability' => (int) $stage[2],
+					'position'    => $at,
+				)
+			);
+		}
+		return true;
+	}
+
+	/**
+	 * Makes a board list template, unless one of that name is there.
+	 *
+	 * @param string   $name  Template name.
+	 * @param string[] $lists List names; the last is where done work goes.
+	 * @return bool Whether it was made.
+	 */
+	private function add_lists( string $name, array $lists ): bool {
+		$templates = $this->plugin->service( 'list_templates' )->repository();
+		if ( $templates->first( array( 'name' => $name ) ) ) {
+			return false;
+		}
+		$last = count( $lists ) - 1;
+		$rows = array();
+		foreach ( array_values( $lists ) as $at => $list ) {
+			$rows[] = array(
+				'name'    => (string) $list,
+				'is_done' => $at === $last,
+			);
+		}
+		$templates->insert(
+			array(
+				'name'  => $name,
+				'lists' => wp_json_encode( $rows ),
+				'uses'  => 0,
+			)
+		);
+		return true;
 	}
 }

@@ -40,11 +40,16 @@ export function useSync(): void {
 	useEffect( () => {
 		let timer = 0;
 		let stopped = false;
+		// One question at a time. Back on the tab while one was on its way, a
+		// second began, each set a timer of its own, and every such return
+		// doubled how often the tab asked, for as long as it stayed open.
+		let asking = false;
 
 		const ask = async () => {
-			if ( stopped || document.hidden ) {
+			if ( stopped || document.hidden || asking ) {
 				return;
 			}
+			asking = true;
 			let every = EVERY;
 			try {
 				const clock = ( await api.get< Clock >( '/sync/poll' ) ).data;
@@ -52,12 +57,21 @@ export function useSync(): void {
 				const before = seen.current;
 				seen.current = clock.changed;
 				if ( before ) {
+					let moved = false;
 					for ( const [ kind, at ] of Object.entries(
 						clock.changed
 					) ) {
 						if ( at > ( before[ kind ] ?? 0 ) ) {
+							moved = true;
 							queries.invalidateQueries( { queryKey: [ kind ] } );
 						}
+					}
+					// Something happened, so there may be something to be
+					// told about: the bell is refreshed with the lists.
+					if ( moved ) {
+						queries.invalidateQueries( {
+							queryKey: [ 'notifications' ],
+						} );
 					}
 				}
 			} catch {
@@ -65,7 +79,9 @@ export function useSync(): void {
 				// about: the next one is twenty seconds away, and the
 				// screen is still showing what it last had.
 			}
+			asking = false;
 			if ( ! stopped ) {
+				window.clearTimeout( timer );
 				timer = window.setTimeout( ask, every );
 			}
 		};

@@ -128,12 +128,15 @@ final class Plugin {
 		}
 		$this->booted = true;
 
+		// Translations: WordPress loads them for a plugin hosted on
+		// WordPress.org, just in time (load_plugin_textdomain() is not needed).
+
 		$modules = $this->modules();
 		foreach ( Modules::free() as $module ) {
 			$modules->add( $module );
 		}
 		/**
-		 * Register additional modules (add-ons register here).
+		 * Register additional modules (Cliezoo Pro and add-ons register here).
 		 *
 		 * @param ModuleRegistry $modules Registry.
 		 * @param Plugin         $plugin  Plugin.
@@ -162,10 +165,12 @@ final class Plugin {
 
 		( new RestServer( $this ) )->hooks();
 		( new App\AppRouter( $this ) )->hooks();
-		// One page in wp-admin: a way into the app and how the site is
-		// doing. Admin code loads in wp-admin and nowhere else.
+		// One menu in wp-admin — Welcome, how the site is doing, a way
+		// into the app — and Cliezoo's links on the Plugins screen. Admin
+		// code loads in wp-admin and nowhere else.
 		if ( is_admin() ) {
 			( new Admin\AdminPage( $this ) )->register();
+			Admin\PluginLinks::hooks();
 		}
 		Actions\Abilities::hooks( $this );
 		add_action( 'init', array( $this, 'maybe_upgrade' ), 5 );

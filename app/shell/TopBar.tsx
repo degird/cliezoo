@@ -7,6 +7,7 @@ import { __ } from '@wordpress/i18n';
 import {
 	Bell,
 	Compass,
+	Crown,
 	Languages,
 	LifeBuoy,
 	LogOut,
@@ -15,12 +16,14 @@ import {
 	Moon,
 	Plus,
 	Search,
+	Settings,
 	Sun,
 	User,
 } from 'lucide-react';
 import {
 	api,
 	getBoot,
+	resolveTheme,
 	useQuery,
 	useSavePreferences,
 	usePreferences,
@@ -41,7 +44,10 @@ import {
 } from '@cliezoo/ui';
 import { forgetDrafts } from '../packages/app/form/draft';
 import { Slot, useSlotHasFills } from '../packages/app/slot';
+import { availableItems } from './nav';
 import { openPalette } from './palette';
+import { upgradeOffered } from './register';
+import { SettingsLink } from './Sidebar';
 import { HELP_URL, startTour } from './tour-state';
 
 const isMac =
@@ -144,6 +150,10 @@ function AccountMenu() {
 		forgetDrafts();
 		window.location.assign( getBoot().routes.appUrl );
 	};
+	// The registered Settings item decides who may open it.
+	const canSettings = availableItems( getBoot() ).some(
+		( item ) => item.id === 'settings'
+	);
 	// Only the languages this site has; with one there is nothing to choose.
 	const languages = getBoot().workspace.languages ?? [];
 	const setLanguage = async ( code: string ) => {
@@ -178,6 +188,14 @@ function AccountMenu() {
 				onAction={ ( key ) => {
 					if ( key === 'account' ) {
 						navigate( { to: '/account' } );
+					} else if ( key === 'settings' ) {
+						navigate( { to: '/settings' } );
+					} else if ( key === 'notifications' ) {
+						// Straight to what reaches you and how (C-0104).
+						navigate( {
+							to: '/account',
+							search: { section: 'notifications' } as never,
+						} );
 					} else if ( key === 'logout' ) {
 						logout();
 					} else if ( key === 'tour' ) {
@@ -201,6 +219,17 @@ function AccountMenu() {
 					>
 						{ __( 'Account', 'cliezoo' ) }
 					</MenuItem>
+					<MenuItem id="notifications" icon={ <Bell size={ 16 } /> }>
+						{ __( 'Notification settings', 'cliezoo' ) }
+					</MenuItem>
+					{ canSettings && (
+						<MenuItem
+							id="settings"
+							icon={ <Settings size={ 16 } /> }
+						>
+							{ __( 'Settings', 'cliezoo' ) }
+						</MenuItem>
+					) }
 				</MenuSection>
 				<MenuSection
 					id="appearance"
@@ -248,13 +277,9 @@ function AccountMenu() {
 					<MenuItem id="tour" icon={ <Compass size={ 16 } /> }>
 						{ __( 'Show me around', 'cliezoo' ) }
 					</MenuItem>
-					{ /* The help centre is on cliezoo.com: it is for the team,
-					     not a link to put in front of a business's clients. */ }
-					{ 'client' !== getBoot().user?.kind && (
-						<MenuItem id="help" icon={ <LifeBuoy size={ 16 } /> }>
-							{ __( 'Help centre', 'cliezoo' ) }
-						</MenuItem>
-					) }
+					<MenuItem id="help" icon={ <LifeBuoy size={ 16 } /> }>
+						{ __( 'Help centre', 'cliezoo' ) }
+					</MenuItem>
 				</MenuSection>
 				<MenuSection id="session">
 					<MenuItem id="logout" icon={ <LogOut size={ 16 } /> }>
@@ -266,8 +291,66 @@ function AccountMenu() {
 	);
 }
 
+/**
+ * Light or dark in one press. The account menu still offers System too.
+ */
+function ThemeToggle() {
+	const prefs = usePreferences();
+	const save = useSavePreferences();
+	const dark = resolveTheme( prefs.theme ) === 'dark';
+	return (
+		<IconButton
+			label={
+				dark
+					? __( 'Switch to light mode', 'cliezoo' )
+					: __( 'Switch to dark mode', 'cliezoo' )
+			}
+			icon={
+				dark ? (
+					<Sun size={ 18 } aria-hidden="true" />
+				) : (
+					<Moon size={ 18 } aria-hidden="true" />
+				)
+			}
+			onPress={ () => save.mutate( { theme: dark ? 'light' : 'dark' } ) }
+		/>
+	);
+}
+
+/**
+ * "Get Pro" to the pricing page, for admins while Cliezoo Pro is not active.
+ * Read from the boot data, so it costs no request and is gone the moment Pro
+ * is turned on.
+ */
+function UpgradeButton() {
+	const boot = getBoot();
+	if (
+		! boot.user?.admin ||
+		! upgradeOffered( boot ) ||
+		! boot.pro?.upgradeUrl
+	) {
+		return null;
+	}
+	return (
+		<a
+			href={ boot.pro.upgradeUrl }
+			target="_blank"
+			rel="noopener noreferrer"
+			// A phone's bar has no room; its drawer lists Cliezoo Pro.
+			className="hidden h-9 shrink-0 items-center gap-1.5 rounded-md bg-[#fbbf24] sm:inline-flex px-2.5 text-sm font-medium whitespace-nowrap text-[#1c1917] hover:bg-[#f59e0b] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+		>
+			<Crown size={ 16 } aria-hidden="true" />
+			{ __( 'Get Pro', 'cliezoo' ) }
+			<span className="sr-only">
+				{ __( '(opens in a new tab)', 'cliezoo' ) }
+			</span>
+		</a>
+	);
+}
+
 export function TopBar( { onMenu }: { onMenu: () => void } ) {
 	const hasNew = useSlotHasFills( 'topbar.new' );
+	const collapsed = usePreferences().sidebar_collapsed;
 	return (
 		<header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-2 overflow-hidden border-b border-line bg-bg/95 px-3 backdrop-blur sm:px-4">
 			<IconButton
@@ -295,11 +378,13 @@ export function TopBar( { onMenu }: { onMenu: () => void } ) {
 				</span>
 			</button>
 			<div className="ms-auto flex min-w-0 items-center gap-1">
+				<UpgradeButton />
 				{ hasNew ? (
 					<Slot name="topbar.new" />
 				) : (
 					<IconButton
 						data-tour="new"
+						className="shrink-0"
 						label={ __( 'Create new', 'cliezoo' ) }
 						icon={ <Plus size={ 18 } aria-hidden="true" /> }
 						variant="primary"
@@ -309,9 +394,17 @@ export function TopBar( { onMenu }: { onMenu: () => void } ) {
 				<Slot name="topbar.timer" badge={ false } />
 				{ /* A badge with words is too wide for a phone's bar. */ }
 				<span className="hidden sm:contents">
-					<Slot name="topbar.ai" />
+					<Slot name="topbar.ai" variant="chip" />
 				</span>
+				<ThemeToggle />
 				<InboxButton />
+				{ /* The sidebar's header (and the drawer's, on a phone) has it;
+				     here only while the desktop sidebar is folded to icons. */ }
+				{ collapsed && (
+					<span className="hidden lg:contents">
+						<SettingsLink />
+					</span>
+				) }
 				<AccountMenu />
 			</div>
 		</header>

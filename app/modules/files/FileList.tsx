@@ -27,7 +27,9 @@ import {
 	formatFullDate,
 	formatRelative,
 	getBoot,
+	safeHref,
 	useList,
+	useQuery,
 	useQueryClient,
 	type ApiError,
 } from '@cliezoo/data';
@@ -46,11 +48,14 @@ import {
 	Skeleton,
 	ErrorState,
 	toast,
+	cx,
 } from '@cliezoo/ui';
 import type { ReactNode } from 'react';
 import { appHref } from '../../packages/app/router';
 import { FolderPicker } from './FolderPicker';
 import { ShareDialog } from '../../packages/app';
+import { getFileDrop } from '../../packages/app/registry';
+import { useSlotHasFills } from '../../packages/app/slot';
 
 /** What a file dragged from this list carries: its uids, as JSON. */
 export const DRAGGED = 'application/x-cliezoo-files';
@@ -172,6 +177,10 @@ export interface FileRow {
 	/** Whether its folders switch comments or approvals off. */
 	comments_off?: boolean;
 	approvals_off?: boolean;
+	/** A picture of a file the browser cannot show, when one was made. */
+	picture?: string | null;
+	/** Which version this is: 1 until a new one is uploaded over it. */
+	version?: number;
 }
 
 /**
@@ -187,7 +196,7 @@ export function refusedActions( file: Pick< FileRow, 'locked' > ): string[] {
 	return file.locked ? [ 'rename', 'move', 'approve', 'trash' ] : [];
 }
 
-type Sort = 'name' | '-created_at' | 'created_at' | '-size';
+type Sort = 'name' | '-created_at' | 'created_at' | '-size' | 'mime';
 type Look = 'list' | 'grid';
 
 const SORTS = (): Array< { id: Sort; label: string } > => [
@@ -195,6 +204,8 @@ const SORTS = (): Array< { id: Sort; label: string } > => [
 	{ id: '-created_at', label: __( 'Newest first', 'cliezoo' ) },
 	{ id: 'created_at', label: __( 'Oldest first', 'cliezoo' ) },
 	{ id: '-size', label: __( 'Largest first', 'cliezoo' ) },
+	// Pictures with pictures, PDFs with PDFs (C-0301).
+	{ id: 'mime', label: __( 'Type', 'cliezoo' ) },
 ];
 
 /**
@@ -312,6 +323,8 @@ export function FileList( {
 	onChanged: () => void;
 	empty?: ReactNode;
 } ) {
+	// Which file a file from outside is being dropped onto (D-0160).
+	const [ dropOn, setDropOn ] = useState( '' );
 	const [ look, setLook ] = useState< Look >( () =>
 		kept< Look >( 'cliezoo:files:look', 'list', [ 'list', 'grid' ] )
 	);
@@ -321,6 +334,7 @@ export function FileList( {
 			'-created_at',
 			'created_at',
 			'-size',
+			'mime',
 		] )
 	);
 	const [ columns, setColumns ] = useState< Column[] >( keptColumns );
@@ -328,6 +342,8 @@ export function FileList( {
 	// The row whose menu a right-click opened.
 	const [ menuFor, setMenuFor ] = useState( '' );
 	const queries = useQueryClient();
+	// Approving from a row, where files are reviewed (Cliezoo Pro's proofing).
+	const reviews = useSlotHasFills( 'file.review' );
 	const [ picked, setPicked ] = useState< string[] >( [] );
 	const [ sharing, setSharing ] = useState< string | null >( null );
 	// Renaming and moving one file from its row.
@@ -361,7 +377,21 @@ export function FileList( {
 
 	// Narrowing what is here: what sort of file, who added it, and when.
 	const [ type, setType ] = useState< Kind >( '' );
-	const [ by, setBy ] = useState< '' | 'me' >( '' );
+	// Who added it: me, or anybody on the team by name (C-0302), not only
+	// "me".
+	const [ by, setBy ] = useState( '' );
+	const people = useQuery( {
+		queryKey: [ 'members', 'list', { picker: true } ],
+		staleTime: 60_000,
+		enabled: ! getBoot().user?.client,
+		queryFn: async () =>
+			(
+				await api.get< Array< { uid: string; name: string } > >(
+					'/members',
+					{ limit: 200 }
+				)
+			).data,
+	} );
 	const [ when, setWhen ] = useState( '' );
 	const me = getBoot().user?.uid ?? '';
 	const narrowed = !! ( search || type || by || when );
@@ -401,8 +431,12 @@ export function FileList( {
 							}
 						: null,
 					kindFilter( type ),
-					'me' === by && me
-						? { field: 'created_by', op: 'eq', value: me }
+					by
+						? {
+								field: 'created_by',
+								op: 'eq',
+								value: 'me' === by ? me : by,
+							}
 						: null,
 					when
 						? { field: 'created_at', op: 'within', value: when }
@@ -429,10 +463,11 @@ export function FileList( {
 	const moveHere = async () => {
 		try {
 			const answer = (
-				await api.post< { moved?: number; locked?: string[] } >(
-					'/files/move',
-					{ files: picked, folder: where.folder }
-				)
+				await api.post< {
+					moved?: number;
+					locked?: string[];
+					refused?: Record< string, string >;
+				} >( '/files/move', { files: picked, folder: where.folder } )
 			).data;
 			await queries.invalidateQueries( { queryKey: [ 'files' ] } );
 			onChanged();
@@ -447,6 +482,23 @@ export function FileList( {
 						),
 						answer.moved ?? 0,
 						locked.join( ', ' )
+					)
+				);
+				return true;
+			}
+			// Ones this person may not change stay where they are, and the
+			// rest are filed rather than none.
+			const refused = Object.keys( answer.refused ?? {} ).length;
+			if ( refused ) {
+				toast.warning(
+					sprintf(
+						/* translators: 1: how many were filed, 2: how many were not. */
+						__(
+							'%1$d filed. %2$d you may not move were left where they are.',
+							'cliezoo'
+						),
+						answer.moved ?? 0,
+						refused
 					)
 				);
 				return true;
@@ -545,23 +597,25 @@ export function FileList( {
 						? __( 'Download', 'cliezoo' )
 						: __( 'Open', 'cliezoo' ) }
 				</MenuItem>
-				<MenuItem
-					id="approve"
-					icon={ <Check size={ 16 } /> }
-					description={
-						file.approved_by
-							? sprintf(
-									/* translators: %s: a person's name. */
-									__( 'Approved by %s.', 'cliezoo' ),
-									file.approved_by.label
-								)
-							: undefined
-					}
-				>
-					{ file.approved_at
-						? __( 'Take the approval back', 'cliezoo' )
-						: __( 'Approve it', 'cliezoo' ) }
-				</MenuItem>
+				{ reviews && (
+					<MenuItem
+						id="approve"
+						icon={ <Check size={ 16 } /> }
+						description={
+							file.approved_by
+								? sprintf(
+										/* translators: %s: a person's name. */
+										__( 'Approved by %s.', 'cliezoo' ),
+										file.approved_by.label
+									)
+								: undefined
+						}
+					>
+						{ file.approved_at
+							? __( 'Take the approval back', 'cliezoo' )
+							: __( 'Approve it', 'cliezoo' ) }
+					</MenuItem>
+				) }
 				<MenuItem
 					id="lock"
 					icon={
@@ -654,10 +708,16 @@ export function FileList( {
 						items={ [
 							{ id: 'anyone', label: __( 'Anyone', 'cliezoo' ) },
 							{ id: 'me', label: __( 'Me', 'cliezoo' ) },
+							...( people.data ?? [] )
+								.filter( ( one ) => one.uid !== me )
+								.map( ( one ) => ( {
+									id: one.uid,
+									label: one.name,
+								} ) ),
 						] }
 						selectedKey={ by || 'anyone' }
 						onSelectionChange={ ( key: unknown ) =>
-							setBy( 'me' === key ? 'me' : '' )
+							setBy( 'anyone' === key ? '' : String( key ) )
 						}
 					/>
 				) }
@@ -764,7 +824,41 @@ export function FileList( {
 					{ rows.map( ( file ) => (
 						<li
 							key={ file.uid }
-							className="group relative overflow-hidden rounded-lg border border-line bg-raised"
+							className={ cx(
+								'group relative overflow-hidden rounded-lg border bg-raised',
+								dropOn === file.uid
+									? 'border-accent ring-2 ring-accent'
+									: 'border-line'
+							) }
+							onDragOver={ ( event ) => {
+								if (
+									getFileDrop() &&
+									event.dataTransfer.types.includes( 'Files' )
+								) {
+									event.preventDefault();
+									event.stopPropagation();
+									setDropOn( file.uid );
+								}
+							} }
+							onDragLeave={ () => setDropOn( '' ) }
+							onDrop={ ( event ) => {
+								const handler = getFileDrop();
+								const dropped = event.dataTransfer.files?.[ 0 ];
+								if ( ! handler || ! dropped ) {
+									return;
+								}
+								// Onto this file, not the folder around it.
+								event.preventDefault();
+								event.stopPropagation();
+								setDropOn( '' );
+								handler( file, dropped ).then(
+									onChanged,
+									( error: unknown ) =>
+										toast.error(
+											( error as ApiError ).message
+										)
+								);
+							} }
 							onContextMenu={ ( event ) => {
 								event.preventDefault();
 								setMenuFor( file.uid );
@@ -907,8 +1001,40 @@ export function FileList( {
 					{ rows.map( ( file ) => (
 						<li
 							key={ file.uid }
-							className="flex flex-wrap items-center gap-3 px-4 py-3"
+							className={ cx(
+								'flex flex-wrap items-center gap-3 px-4 py-3',
+								dropOn === file.uid && 'bg-accent-subtle'
+							) }
 							draggable
+							onDragOver={ ( event ) => {
+								if (
+									getFileDrop() &&
+									event.dataTransfer.types.includes( 'Files' )
+								) {
+									event.preventDefault();
+									event.stopPropagation();
+									setDropOn( file.uid );
+								}
+							} }
+							onDragLeave={ () => setDropOn( '' ) }
+							onDrop={ ( event ) => {
+								const handler = getFileDrop();
+								const dropped = event.dataTransfer.files?.[ 0 ];
+								if ( ! handler || ! dropped ) {
+									return;
+								}
+								// Onto this file, not the folder around it.
+								event.preventDefault();
+								event.stopPropagation();
+								setDropOn( '' );
+								handler( file, dropped ).then(
+									onChanged,
+									( error: unknown ) =>
+										toast.error(
+											( error as ApiError ).message
+										)
+								);
+							} }
 							onDragStart={ ( event ) => {
 								// Dragging a picked file takes every picked
 								// file with it, as a file manager does.
@@ -1151,7 +1277,11 @@ export function FileList( {
  */
 export async function download( file: FileRow ): Promise< void > {
 	if ( ( 'link' === file.kind || 'embed' === file.kind ) && file.url ) {
-		window.open( file.url, '_blank', 'noopener,noreferrer' );
+		// Only a web address is opened: never a script a record could hold.
+		const address = safeHref( file.url );
+		if ( address ) {
+			window.open( address, '_blank', 'noopener,noreferrer' );
+		}
 		return;
 	}
 	try {

@@ -21,6 +21,7 @@ import {
 	AriaSearchField as SearchField,
 	Kbd,
 	Spinner,
+	ProBadgeSlot,
 } from '@cliezoo/ui';
 import { api, remember, useQuery, useSession } from '@cliezoo/data';
 import { applies, recordPath, registry } from '../packages/app/registry';
@@ -354,6 +355,7 @@ export default function PaletteBody( {
 					<Kbd>Esc</Kbd> { __( 'to close', 'cliezoo' ) }
 				</span>
 				<span className="ms-auto">
+					<ProBadgeSlot id="search.global" variant="chip" />
 				</span>
 			</footer>
 		</Autocomplete>

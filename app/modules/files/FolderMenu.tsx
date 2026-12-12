@@ -6,6 +6,7 @@
 import { Suspense, useState } from 'react';
 import { __, sprintf } from '@wordpress/i18n';
 import { copyText } from '../../packages/app/copy';
+import { useSlotHasFills } from '../../packages/app/slot';
 import {
 	Archive,
 	Copy,
@@ -44,6 +45,7 @@ import {
 import { ShareDialog } from '../../packages/app';
 import { RecordForm } from '../../packages/app/form/RecordForm';
 import { appHref } from '../../packages/app/router';
+import { DeleteWithChildren } from '../../packages/app/record/DeleteWithChildren';
 import { FolderPicker } from './FolderPicker';
 
 export interface MenuFolder {
@@ -170,12 +172,6 @@ export function FolderMenu( {
 					'Archived. It is in the Library, under Archive.',
 					'cliezoo'
 				),
-				true
-			);
-		} else if ( 'trash' === putting ) {
-			act(
-				() => api.delete( `/folders/${ folder.uid }` ),
-				__( 'Moved to the trash.', 'cliezoo' ),
 				true
 			);
 		}
@@ -444,8 +440,22 @@ export function FolderMenu( {
 				</Dialog>
 			) }
 
+			{ /* What is inside goes with it or moves up a folder (E-0189). */ }
+			{ 'trash' === putting && (
+				<DeleteWithChildren
+					type="folders"
+					uid={ folder.uid }
+					name={ folder.name }
+					onClose={ () => setPutting( '' ) }
+					onDeleted={ async () => {
+						setPutting( '' );
+						await refresh();
+						onGone?.();
+					} }
+				/>
+			) }
 			<ConfirmDialog
-				isOpen={ '' !== putting }
+				isOpen={ 'archive' === putting }
 				onOpenChange={ ( on ) => ! on && setPutting( '' ) }
 				title={
 					'archive' === putting
@@ -499,6 +509,8 @@ function FolderDetails( {
 	onClose: () => void;
 	onSaved: () => void;
 } ) {
+	// Approvals to switch off, where files are reviewed (Cliezoo Pro).
+	const reviews = useSlotHasFills( 'file.review' );
 	const folder = useQuery( {
 		queryKey: [ 'files', 'folder', uid ],
 		queryFn: async () =>
@@ -541,7 +553,10 @@ function FolderDetails( {
 								'They hold for everything inside, however deep.',
 								'cliezoo'
 							),
-							fields: [ 'comments_off', 'approvals_off' ],
+							fields: [
+								'comments_off',
+								...( reviews ? [ 'approvals_off' ] : [] ),
+							],
 						},
 					] }
 					onCancel={ onClose }

@@ -3,9 +3,10 @@
  * starts with. An empty list is allowed; it means no folders until
  * somebody makes one. Existing clients and projects keep what they have.
  */
+import { useRef } from 'react';
 import { __, sprintf } from '@wordpress/i18n';
 import { ArrowDown, ArrowUp, Plus, X } from 'lucide-react';
-import { Button, IconButton, TextField } from '@cliezoo/ui';
+import { Button, IconButton, TextField, useListFocus } from '@cliezoo/ui';
 import { Fieldset, SettingsForm, useSettings } from '../useSettings';
 
 /** The most folders a list may have (the server says the same). */
@@ -49,10 +50,25 @@ function FolderList( {
 	onChange: ( names: string[] ) => void;
 	error?: string;
 } ) {
+	const list = useListFocus< HTMLOListElement >();
+	const adding = useRef< HTMLButtonElement >( null );
+	const nameOf = ( index: number ) =>
+		names[ index ]?.trim() ||
+		sprintf(
+			/* translators: %d: position in the list, from 1. */
+			__( 'Folder %d', 'cliezoo' ),
+			index + 1
+		);
 	const move = ( from: number, to: number ) => {
 		const next = [ ...names ];
 		const [ item ] = next.splice( from, 1 );
 		next.splice( to, 0, item );
+		list.moved(
+			to,
+			to < from ? 'up' : 'down',
+			nameOf( from ),
+			next.length
+		);
 		onChange( next );
 	};
 	const problem = error ?? folderListProblem( names );
@@ -64,9 +80,13 @@ function FolderList( {
 					{ __( 'No folders: new ones start empty.', 'cliezoo' ) }
 				</p>
 			) }
-			<ol className="space-y-2">
+			<ol ref={ list.ref } className="space-y-2">
 				{ names.map( ( name, index ) => (
-					<li key={ index } className="flex items-center gap-1">
+					<li
+						key={ index }
+						data-row={ index }
+						className="flex items-center gap-1"
+					>
 						<TextField
 							className="flex-1"
 							aria-label={ sprintf(
@@ -84,35 +104,59 @@ function FolderList( {
 							}
 						/>
 						<IconButton
-							label={ __( 'Move up', 'cliezoo' ) }
+							label={ sprintf(
+								/* translators: %s: folder name. */
+								__( 'Move %s up', 'cliezoo' ),
+								nameOf( index )
+							) }
 							icon={ <ArrowUp size={ 14 } aria-hidden="true" /> }
 							size="sm"
+							data-focus="up"
 							isDisabled={ 0 === index }
 							onPress={ () => move( index, index - 1 ) }
 						/>
 						<IconButton
-							label={ __( 'Move down', 'cliezoo' ) }
+							label={ sprintf(
+								/* translators: %s: folder name. */
+								__( 'Move %s down', 'cliezoo' ),
+								nameOf( index )
+							) }
 							icon={
 								<ArrowDown size={ 14 } aria-hidden="true" />
 							}
 							size="sm"
+							data-focus="down"
 							isDisabled={ index === names.length - 1 }
 							onPress={ () => move( index, index + 1 ) }
 						/>
 						<IconButton
-							label={ __( 'Remove', 'cliezoo' ) }
+							label={ sprintf(
+								/* translators: %s: folder name. */
+								__( 'Remove %s', 'cliezoo' ),
+								nameOf( index )
+							) }
 							icon={ <X size={ 14 } aria-hidden="true" /> }
 							size="sm"
-							onPress={ () =>
+							onPress={ () => {
+								// None left: on adding one.
+								list.removed(
+									index < names.length - 1
+										? index
+										: index - 1,
+									nameOf( index ),
+									() => adding.current
+								);
 								onChange(
 									names.filter( ( _, i ) => i !== index )
-								)
-							}
+								);
+							} }
 						/>
 					</li>
 				) ) }
 			</ol>
+			{ list.status }
 			<Button
+				ref={ adding }
 				className="mt-2"
 				variant="ghost"
 				size="sm"

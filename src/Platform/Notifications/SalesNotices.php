@@ -83,7 +83,11 @@ final class SalesNotices {
 				$what  = 'declined' === $said
 					? __( 'was declined', 'cliezoo' )
 					: __( 'was accepted', 'cliezoo' );
-				$this->about( $event, 'documents', $row, $this->kind_of( $row ) . ' ' . $what );
+				// The client's reason is what the studio needs from a decline;
+				// it was stored and left out of the notice and its email (D-0336).
+				$now = 'declined' === $said && ! empty( $row['id'] ) ? (array) $this->plugin->service( 'documents' )->repository()->find( (int) $row['id'] ) : $row;
+				$why = 'declined' === $said ? trim( (string) ( $now['decline_reason'] ?? '' ) ) : '';
+				$this->about( $event, 'documents', $row, $this->kind_of( $row ) . ' ' . $what, $why );
 			},
 			10,
 			2
@@ -150,7 +154,20 @@ final class SalesNotices {
 		add_action(
 			'cliezoo_record_updated',
 			function ( $entity, array $row, array $before ): void {
-				if ( ! is_object( $entity ) || ! isset( $entity->name ) || 'deals' !== $entity->name ) {
+				if ( ! is_object( $entity ) || ! isset( $entity->name ) ) {
+					return;
+				}
+				// A lead given to somebody is news to them (D-0314): the
+				// catalogue says "created or assigned", and nothing said the
+				// second.
+				if ( 'leads' === $entity->name ) {
+					$owner = (int) ( $row['owner_id'] ?? 0 );
+					if ( $owner > 0 && (int) ( $before['owner_id'] ?? 0 ) !== $owner ) {
+						$this->about( 'lead.created', 'leads', $row, __( 'A lead was given to you', 'cliezoo' ) );
+					}
+					return;
+				}
+				if ( 'deals' !== $entity->name ) {
 					return;
 				}
 				$now = (string) ( $row['status'] ?? 'open' );
@@ -241,9 +258,10 @@ final class SalesNotices {
 	 * @param string               $entity Which entity the row belongs to.
 	 * @param array<string, mixed> $row    The row.
 	 * @param string               $title  What the notification says.
+	 * @param string               $body   More to say, or ''.
 	 * @return void
 	 */
-	private function about( string $event, string $entity, array $row, string $title ): void {
+	private function about( string $event, string $entity, array $row, string $title, string $body = '' ): void {
 		if ( ! $this->plugin->entities()->has( $entity ) || empty( $row['id'] ) ) {
 			return;
 		}
@@ -256,6 +274,12 @@ final class SalesNotices {
 		}
 		// Nobody owns it and nobody is watching: the people who look after the
 		// workspace would rather hear it than nobody hear it.
+		// Only whoever may still see it hears of it, as with tasks and
+		// comments. An owner moved to a role that cannot see deals was still
+		// told a deal was won, and what it was worth (D-0314).
+		if ( $members ) {
+			$members = $this->plugin->get( \Cliezoo\Platform\Records\Comments::class )->who_may_see( array_values( array_unique( array_map( 'intval', $members ) ) ), $this->plugin->entities()->get( $entity ), $row, false );
+		}
 		if ( ! $members ) {
 			$members = $notifier->admins();
 		}
@@ -268,6 +292,7 @@ final class SalesNotices {
 			$members,
 			array(
 				'title'  => '' !== $name ? $title . ': ' . $name : $title,
+				'body'   => $body,
 				'entity' => $this->plugin->entities()->get( $entity ),
 				'row'    => $row,
 			)

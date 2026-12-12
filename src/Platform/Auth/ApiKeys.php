@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-// phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Exception messages are returned as JSON by the REST layer and never printed as HTML.
+// phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Exception messages are returned as JSON by the REST layer and never printed as HTML (decision record 0002).
 
 /**
  * A key is a WordPress application password made for Cliezoo: WordPress
@@ -159,7 +159,13 @@ final class ApiKeys {
 			return false;
 		}
 		$mine = get_user_meta( $user_id, self::META, true );
-		return is_array( $mine ) && isset( $mine[ $uuid ] );
+		if ( is_array( $mine ) && isset( $mine[ $uuid ] ) ) {
+			return true;
+		}
+		// Every password of the MCP agent's own user is held to the Cliezoo
+		// API, including one an older version made before it was recorded.
+		$agent = (int) cliezoo()->settings()->get( 'mcp', 'agent_user', 0 );
+		return $agent > 0 && $agent === $user_id;
 	}
 
 	/**

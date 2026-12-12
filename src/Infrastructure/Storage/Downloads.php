@@ -279,7 +279,7 @@ final class Downloads {
 	 * @param string        $key    Object key.
 	 * @return string|null
 	 */
-	private static function sendfile_header( StorageDriver $driver, string $key ): ?string {
+	public static function sendfile_header( StorageDriver $driver, string $key ): ?string {
 		$mode  = (string) cliezoo()->settings()->get( 'storage', 'x_sendfile', '' );
 		$local = '' === $mode ? null : $driver->local_path( $key );
 		if ( null === $local ) {
@@ -394,18 +394,19 @@ final class Downloads {
 	 *                       share, 'df' for the file behind a document. The
 	 *                       signature is the same either way, and each route
 	 *                       checks the kind of link it is willing to serve.
+	 * @param bool   $view    A link to look at a picture, not to download.
 	 * @return string
 	 */
-	public static function shared_url( string $uid, string $link, int $ttl = 300, string $prefix = 'sf' ): string {
+	public static function shared_url( string $uid, string $link, int $ttl = 300, string $prefix = 'sf', bool $view = false ): string {
 		$expires = time() + $ttl;
-		$sig     = cliezoo()->get( Vault::class )->sign( 'file|link:' . $link . '|' . $uid . '|' . $expires );
+		$sig     = cliezoo()->get( Vault::class )->sign( ( $view ? 'view' : 'file' ) . '|link:' . $link . '|' . $uid . '|' . $expires );
 		$base    = (string) apply_filters( 'cliezoo_public_url', home_url( '/cz/' ) );
 		return add_query_arg(
 			array(
 				'e' => $expires,
 				's' => $sig,
 				'l' => $link,
-			),
+			) + ( $view ? array( 'v' => 1 ) : array() ),
 			trailingslashit( $base ) . $prefix . '/' . $uid
 		);
 	}
@@ -417,10 +418,11 @@ final class Downloads {
 	 * @param string $link    Public link uid.
 	 * @param int    $expires Expiry.
 	 * @param string $sig     Signature.
+	 * @param bool   $view    A link to look at a picture, not to download.
 	 * @return bool
 	 */
-	public static function verify_shared( string $uid, string $link, int $expires, string $sig ): bool {
-		return $expires >= time() && cliezoo()->get( Vault::class )->verify( 'file|link:' . $link . '|' . $uid . '|' . $expires, $sig );
+	public static function verify_shared( string $uid, string $link, int $expires, string $sig, bool $view = false ): bool {
+		return $expires >= time() && cliezoo()->get( Vault::class )->verify( ( $view ? 'view' : 'file' ) . '|link:' . $link . '|' . $uid . '|' . $expires, $sig );
 	}
 
 	/**

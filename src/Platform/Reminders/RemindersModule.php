@@ -53,7 +53,9 @@ final class RemindersModule extends BaseModule {
 				array(
 					'target_type'    => Field::text( 40 )->required()->filterable(),
 					'date_field'     => Field::text( 60 )->required(),
-					'scope_type'     => Field::enum( array( 'workspace', 'client', 'project', 'record', 'template' ) )->default( 'workspace' )->filterable(),
+					// "schedule": the schedule that made the record (an add-on's
+					// recurring invoices), between the record and its project.
+					'scope_type'     => Field::enum( array( 'workspace', 'client', 'project', 'record', 'template', 'schedule' ) )->default( 'workspace' )->filterable(),
 					'scope_id'       => Field::int(),
 					'schedule_name'  => Field::text( 120 ),
 					'offset_minutes' => Field::int()->default( 0 ),
@@ -97,6 +99,9 @@ final class RemindersModule extends BaseModule {
 					'sent_at'     => Field::datetime(),
 					'message'     => Field::text( 500 ),
 					'result'      => Field::json(),
+					// Somebody changed this one by hand: a re-plan keeps it
+					// (E-0410).
+					'edited'      => Field::bool(),
 				)
 			) )->with(
 				array(
@@ -253,6 +258,8 @@ final class RemindersModule extends BaseModule {
 				->run( static fn( Actor $a, array $in ) => $engine()->mine( $a, $in ) )
 				->rest( 'GET', '/reminders/mine' )
 				->readonly()
+				// What an agent is asked to remember for you (G-0528).
+				->with( array( 'mcp' => 'read' ) )
 		);
 		$registry->add(
 			Op::make( 'reminders.set', __( 'Set a personal reminder', 'cliezoo' ) )
@@ -288,6 +295,23 @@ final class RemindersModule extends BaseModule {
 			);
 		}
 		$registry->add(
+			Op::make( 'reminders.edit', __( 'Change a reminder', 'cliezoo' ) )
+				->describe( __( 'Moves one reminder still to go to another time, or says something else. Only this one changes; the rule stays as it is.', 'cliezoo' ) )
+				->input(
+					array(
+						'uid'     => Op::uid(),
+						'at'      => array(
+							'type'   => 'string',
+							'format' => 'date-time',
+						),
+						'message' => Op::str( 500 ),
+					)
+				)
+				->allow( $member )
+				->run( static fn( Actor $a, array $in ) => $engine()->edit( $a, (string) $in['uid'], $in ) )
+				->rest( 'PATCH', '/reminders/(?P<uid>[0-9A-HJKMNP-TV-Z]{26})' )
+		);
+		$registry->add(
 			Op::make( 'reminders.log', __( 'Reminder log', 'cliezoo' ) )
 				->input( Op::paging( 50 ) )
 				->allow( static fn( Actor $a ): bool => $a->is_admin() )
@@ -303,7 +327,7 @@ final class RemindersModule extends BaseModule {
 						'schedule'    => Op::str( 120, true ),
 						'scope_type'  => array(
 							'type'     => 'string',
-							'enum'     => array( 'workspace', 'client', 'project', 'record' ),
+							'enum'     => array( 'workspace', 'client', 'project', 'record', 'schedule' ),
 							'required' => true,
 						),
 						'object_type' => array(

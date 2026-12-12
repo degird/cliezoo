@@ -24,7 +24,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /**
  * Event → recipients → preference matrix → in-app row + email (instant,
- * after quiet hours, or in a digest) + extra channels (from add-ons).
+ * after quiet hours, or in a digest) + extra channels (Pro).
  *
  * phpcs:disable WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
  */
@@ -51,7 +51,7 @@ final class Notifier {
 	 *
 	 * @param string               $event   Event id from the catalogue.
 	 * @param int[]                $members Member ids.
-	 * @param array<string, mixed> $payload title, body?, entity?, row?, object_type?, object_id?, path?, actor? (member id).
+	 * @param array<string, mixed> $payload title, body?, entity?, row?, object_type?, object_id?, path?, actor? (member id), channels? (only these: a reminder rule says how it is sent).
 	 * @return int Notifications created.
 	 */
 	public function notify( string $event, array $members, array $payload ): int {
@@ -59,6 +59,15 @@ final class Notifier {
 		if ( ! $definition ) {
 			return 0;
 		}
+		/**
+		 * An event in the catalogue was raised, whoever hears of it and
+		 * however it was raised (through `cliezoo_notify` or here): what
+		 * an automation's "when this happens" listens to.
+		 *
+		 * @param string $event   The event.
+		 * @param array  $payload What came with it.
+		 */
+		do_action( 'cliezoo_event_raised', $event, $payload );
 		$actor_id = (int) ( $payload['actor'] ?? 0 );
 		$members  = array_values( array_unique( array_filter( array_map( 'intval', $members ), static fn( int $id ): bool => $id > 0 && $id !== $actor_id ) ) );
 		if ( ! $members ) {
@@ -104,6 +113,11 @@ final class Notifier {
 				continue;
 			}
 			$enabled = $this->enabled_channels( $event, $definition, $prefs[ (int) $member['id'] ] ?? array() );
+			// Narrowed, never widened: a rule sent in-app only does not email,
+			// and nobody is reached on a channel they switched off.
+			if ( isset( $payload['channels'] ) && is_array( $payload['channels'] ) ) {
+				$enabled = array_values( array_intersect( $enabled, $payload['channels'] ) );
+			}
 			if ( ! $enabled ) {
 				continue;
 			}
@@ -112,7 +126,9 @@ final class Notifier {
 			$pref   = $prefs[ (int) $member['id'] ] ?? array();
 			$digest = (string) ( $pref['digest'] ?? 'instant' );
 			$quiet  = $email && 'instant' === $digest ? $this->quiet_until( $member, $pref ) : null;
-			$row    = $repo->insert(
+			// Channels on a digest of their own wait for it (D-0325).
+			$held = array_values( array_intersect( $enabled, $this->held_channels( $pref ) ) );
+			$row  = $repo->insert(
 				array(
 					'member_id'     => (int) $member['id'],
 					'event'         => $event,
@@ -128,9 +144,18 @@ final class Notifier {
 					'snoozed_until' => $quiet,
 					'emailed'       => $email ? ( 'instant' === $digest ? 'pending' : 'digest' ) : 'no',
 					'dedupe'        => '' !== $dedupe ? $dedupe : null,
+					'held'          => $held ? implode( ',', $held ) : null,
 				)
 			);
-			foreach ( $enabled as $channel ) {
+			/**
+			 * A notification was written for somebody (an add-on's live
+			 * update says so at once, rather than on the next poll).
+			 *
+			 * @param array $row    The notification.
+			 * @param array $member Who it is for.
+			 */
+			do_action( 'cliezoo_notification_made', $row, $member );
+			foreach ( array_diff( $enabled, $held ) as $channel ) {
 				$deliver = $channels->deliverer( $channel );
 				if ( $deliver ) {
 					call_user_func( $deliver, $row, $member );
@@ -355,9 +380,10 @@ final class Notifier {
 	 */
 	public function release_quiet(): int {
 		global $wpdb;
-		$table = esc_sql( $this->plugin->entities()->get( 'notifications' )->table() );
-		$ids   = $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$table} WHERE emailed = 'pending' AND (snoozed_until IS NULL OR snoozed_until <= %s) ORDER BY id LIMIT 50", gmdate( 'Y-m-d H:i:s' ) ) );
-		$sent  = 0;
+		$table = $this->plugin->entities()->get( 'notifications' )->table();
+		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
+		$ids  = $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$table} WHERE emailed = 'pending' AND (snoozed_until IS NULL OR snoozed_until <= %s) ORDER BY id LIMIT 50", gmdate( 'Y-m-d H:i:s' ) ) );
+		$sent = 0;
 		foreach ( (array) $ids as $id ) {
 			$sent += $this->deliver_email( (int) $id ) ? 1 : 0;
 		}
@@ -408,11 +434,14 @@ final class Notifier {
 				'recipient_name' => (string) $member['name'],
 				'title'          => (string) $row['title'],
 				'body'           => (string) $row['body'],
-				'url'            => $this->url( (string) $row['path'] ),
+				'url'            => $this->url( (string) $row['path'], 'client' === $member['kind'] ? 'client' : '' ),
 				'is_client'      => 'client' === $member['kind'],
 			),
 			array(
 				'member_id'   => (int) $member['id'],
+				// Filed under the client, so "every email about one client"
+				// has the notices its people were sent (D-0357).
+				'client_id'   => $this->client_of( $member, $row ),
 				'object_type' => $row['object_type'],
 				'object_id'   => $row['object_id'],
 				'category'    => 'notification',
@@ -420,6 +449,31 @@ final class Notifier {
 				'message_id'  => $this->plugin->get( \Cliezoo\Infrastructure\Mail\ReplyByEmail::class )->message_id( (string) $row['uid'] ),
 			)
 		);
+	}
+
+	/**
+	 * The client a notice to one of a client's people is about: the record's
+	 * own client when it is one of theirs, else the first they belong to.
+	 * Nobody's for a member of the team.
+	 *
+	 * @param array<string, mixed> $member Recipient.
+	 * @param array<string, mixed> $row    Notification.
+	 * @return int|null
+	 */
+	private function client_of( array $member, array $row ): ?int {
+		if ( 'client' !== $member['kind'] ) {
+			return null;
+		}
+		$clients = array_map( 'intval', $this->plugin->get( \Cliezoo\Platform\Members\Members::class )->client_ids( (int) $member['id'] ) );
+		$type    = (string) ( $row['object_type'] ?? '' );
+		if ( '' !== $type && ! empty( $row['object_id'] ) && $this->plugin->entities()->has( $type ) ) {
+			$record = $this->plugin->service( $type )->repository()->find( (int) $row['object_id'] );
+			$own    = (int) ( $record['client_id'] ?? 0 );
+			if ( in_array( $own, $clients, true ) ) {
+				return $own;
+			}
+		}
+		return $clients ? $clients[0] : null;
 	}
 
 	/**
@@ -432,13 +486,21 @@ final class Notifier {
 		global $wpdb;
 		$now   = $now ?? time();
 		$prefs = $this->plugin->service( 'notification_prefs' )->repository();
-		$table = esc_sql( $this->plugin->entities()->get( 'notifications' )->table() );
+		$table = $this->plugin->entities()->get( 'notifications' )->table();
 		$sent  = 0;
 		foreach ( $prefs->where( array( 'digest' => array( 'hourly', 'daily', 'weekly' ) ) ) as $pref ) {
 			$member = $this->plugin->service( 'members' )->repository()->find( (int) $pref['member_id'] );
 			if ( ! $member || 'active' !== $member['status'] || empty( $member['email'] ) || ! $this->digest_due( $pref, $member, $now ) ) {
 				continue;
 			}
+			// A digest keeps the person's quiet and working hours, as one
+			// email does: an hourly digest went out at three in the morning
+			// (D-0326). Left for the first hour they are back.
+			$own = $this->prefs_many( array( (int) $member['id'] ) )[ (int) $member['id'] ] ?? array();
+			if ( null !== $this->quiet_until( $member, $own, $now ) ) {
+				continue;
+			}
+			// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
 			$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, title, body, path, event FROM {$table} WHERE member_id = %d AND emailed = 'digest' ORDER BY id LIMIT 100", (int) $member['id'] ), ARRAY_A );
 			$prefs->update( (int) $pref['id'], array( 'last_digest_at' => gmdate( 'Y-m-d H:i:s', $now ) ) );
 			if ( ! $rows ) {
@@ -449,11 +511,11 @@ final class Notifier {
 				$items[] = array(
 					'title' => (string) $row['title'],
 					'body'  => (string) $row['body'],
-					'url'   => $this->url( (string) $row['path'] ),
+					'url'   => $this->url( (string) $row['path'], 'client' === $member['kind'] ? 'client' : '' ),
 				);
 			}
 			$ids = array_map( 'intval', array_column( $rows, 'id' ) );
-			$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET emailed = 'sent' WHERE id IN (" . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')', $ids ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+			$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET emailed = 'sent' WHERE id IN (" . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')', $ids ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter
 			/**
 			 * What a digest says, before it is sent (an add-on may add a
 			 * "summary" line above the list).
@@ -482,6 +544,86 @@ final class Notifier {
 			);
 			++$sent;
 		}
+		return $sent + $this->send_channel_digests( $now );
+	}
+
+	/**
+	 * The channels a person put on a digest, that can send one.
+	 *
+	 * @param array<string, mixed> $pref Preference row.
+	 * @return string[]
+	 */
+	private function held_channels( array $pref ): array {
+		$chosen = is_array( $pref['channel_digests'] ?? null ) ? $pref['channel_digests'] : (array) json_decode( (string) ( $pref['channel_digests'] ?? '' ), true );
+		$out    = array();
+		foreach ( array_keys( $this->plugin->get( ChannelRegistry::class )->digestible() ) as $channel ) {
+			if ( in_array( (string) ( $chosen[ $channel ] ?? 'instant' ), array( 'hourly', 'daily', 'weekly' ), true ) ) {
+				$out[] = (string) $channel;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Sends the digests of channels besides email: each channel on its own
+	 * schedule, at the person's digest hour, keeping their quiet hours.
+	 *
+	 * @param int $now Unix time.
+	 * @return int Digests sent.
+	 */
+	private function send_channel_digests( int $now ): int {
+		global $wpdb;
+		$registry = $this->plugin->get( ChannelRegistry::class );
+		if ( ! $registry->digestible() ) {
+			return 0;
+		}
+		$prefs = $this->plugin->service( 'notification_prefs' )->repository();
+		$table = $this->plugin->entities()->get( 'notifications' )->table();
+		$sent  = 0;
+		foreach ( $prefs->where( array() ) as $pref ) {
+			$held = $this->held_channels( $pref );
+			if ( ! $held ) {
+				continue;
+			}
+			$member = $this->plugin->service( 'members' )->repository()->find( (int) $pref['member_id'] );
+			if ( ! $member || 'active' !== $member['status'] ) {
+				continue;
+			}
+			$own = $this->prefs_many( array( (int) $member['id'] ) )[ (int) $member['id'] ] ?? array();
+			if ( null !== $this->quiet_until( $member, $own, $now ) ) {
+				continue;
+			}
+			$chosen = (array) json_decode( (string) $pref['channel_digests'], true );
+			$last   = (array) json_decode( (string) ( $pref['channel_digest_times'] ?? '' ), true );
+			foreach ( $held as $channel ) {
+				$schedule = array(
+					'digest'         => (string) $chosen[ $channel ],
+					'digest_hour'    => $pref['digest_hour'],
+					'last_digest_at' => $last[ $channel ] ?? null,
+				);
+				if ( ! $this->digest_due( $schedule, $member, $now ) ) {
+					continue;
+				}
+				$last[ $channel ] = gmdate( 'Y-m-d H:i:s', $now );
+				$like             = '%' . $wpdb->esc_like( $channel ) . '%';
+				// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
+				$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$table} WHERE member_id = %d AND held LIKE %s ORDER BY id LIMIT 100", (int) $member['id'], $like ), ARRAY_A );
+				$rows = array_values( array_filter( $rows, static fn( array $row ): bool => in_array( $channel, explode( ',', (string) $row['held'] ), true ) ) );
+				if ( ! $rows ) {
+					continue;
+				}
+				foreach ( $rows as $row ) {
+					$left = array_diff( explode( ',', (string) $row['held'] ), array( $channel ) );
+					$wpdb->update( $table, array( 'held' => $left ? implode( ',', $left ) : null ), array( 'id' => (int) $row['id'] ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Marking what the digest took.
+				}
+				$digester = $registry->digester( $channel );
+				if ( $digester ) {
+					call_user_func( $digester, $rows, $member );
+					++$sent;
+				}
+			}
+			$prefs->update( (int) $pref['id'], array( 'channel_digest_times' => wp_json_encode( $last ) ) );
+		}
 		return $sent;
 	}
 
@@ -498,29 +640,41 @@ final class Notifier {
 		if ( 'hourly' === $pref['digest'] ) {
 			return $now - $last >= HOUR_IN_SECONDS - 60;
 		}
+		// Due once the latest digest time has passed since the last one
+		// went. Asked only "is it that hour now?", a digest whose hour fell
+		// in quiet or out-of-work hours was skipped every day and never
+		// sent (G-0466); now it waits for the first hour they are back.
 		$local = ( new \DateTimeImmutable( '@' . $now ) )->setTimezone( $this->member_timezone( $member ) );
-		if ( (int) $local->format( 'G' ) !== (int) $pref['digest_hour'] ) {
-			return false;
+		$hour  = (int) $pref['digest_hour'];
+		$slot  = 'weekly' === $pref['digest'] ? $local->modify( 'monday this week' )->setTime( $hour, 0 ) : $local->setTime( $hour, 0 );
+		// Never sent before: from its own day's hour on, that day, so a
+		// digest chosen in the afternoon does not go at once for a time
+		// already past.
+		if ( 0 === $last ) {
+			return $slot <= $local && $slot->format( 'Y-m-d' ) === $local->format( 'Y-m-d' );
 		}
-		if ( 'weekly' === $pref['digest'] && 1 !== (int) $local->format( 'N' ) ) {
-			return false;
+		if ( $slot > $local ) {
+			$slot = $slot->modify( 'weekly' === $pref['digest'] ? '-7 days' : '-1 day' );
 		}
-		return $now - $last >= 20 * HOUR_IN_SECONDS;
+		return $last < $slot->getTimestamp();
 	}
 
 	/**
 	 * Absolute app URL for a path.
 	 *
 	 * @param string $path Path below the app base.
+	 * @param string $audience 'client' for a client's link (the portal's domain).
 	 * @return string
 	 */
-	public function url( string $path ): string {
+	public function url( string $path, string $audience = '' ): string {
 		/**
-		 * The app base URL (e.g. https://site.com/dash/).
+		 * The app base URL (e.g. https://site.com/dash/); for a client, on the
+		 * portal's own domain when it has one.
 		 *
 		 * @param string $url URL.
+		 * @param string $audience 'client' for a client's link.
 		 */
-		$base = (string) apply_filters( 'cliezoo_app_url', home_url( '/dash/' ) );
+		$base = (string) apply_filters( 'cliezoo_app_url', home_url( '/dash/' ), $audience );
 		return '' === $path ? $base : trailingslashit( $base ) . ltrim( $path, '/' );
 	}
 
@@ -544,7 +698,13 @@ final class Notifier {
 		if ( 'messages' === $tab ) {
 			$tab = 'chats';
 		}
-		if ( 'all' !== $tab ) {
+		// A client's inbox has two tabs, Messages and Updates, over notices
+		// filed under seven: a request moving on (tab "requests") showed
+		// under All and under neither (F-0314). Messages are what was said
+		// to them; everything else is an update.
+		if ( $actor->is_client() && in_array( $tab, array( 'chats', 'updates' ), true ) ) {
+			$query->where( 'chats' === $tab ? "t.tab IN ('chats','mentions')" : "t.tab NOT IN ('chats','mentions')" );
+		} elseif ( 'all' !== $tab ) {
 			$query->where( 't.tab = %s', array( $tab ) );
 		}
 		if ( ! empty( $in['unread'] ) ) {
@@ -583,12 +743,18 @@ final class Notifier {
 	 */
 	public function counts( Actor $actor ): array {
 		global $wpdb;
-		$table = esc_sql( $this->plugin->entities()->get( 'notifications' )->table() );
-		$rows  = (array) $wpdb->get_results( $wpdb->prepare( "SELECT tab, COUNT(*) AS c FROM {$table} WHERE member_id = %d AND archived = 0 AND read_at IS NULL AND (snoozed_until IS NULL OR snoozed_until <= %s OR emailed <> 'no') AND (hidden_until IS NULL OR hidden_until <= %s) GROUP BY tab", $actor->member_id, gmdate( 'Y-m-d H:i:s' ), gmdate( 'Y-m-d H:i:s' ) ), ARRAY_A );
-		$out   = array( 'all' => 0 );
+		$table = $this->plugin->entities()->get( 'notifications' )->table();
+		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
+		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT tab, COUNT(*) AS c FROM {$table} WHERE member_id = %d AND archived = 0 AND read_at IS NULL AND (snoozed_until IS NULL OR snoozed_until <= %s OR emailed <> 'no') AND (hidden_until IS NULL OR hidden_until <= %s) GROUP BY tab", $actor->member_id, gmdate( 'Y-m-d H:i:s' ), gmdate( 'Y-m-d H:i:s' ) ), ARRAY_A );
+		$out  = array( 'all' => 0 );
 		foreach ( $rows as $row ) {
-			$out[ (string) $row['tab'] ] = (int) $row['c'];
-			$out['all']                 += (int) $row['c'];
+			$tab = (string) $row['tab'];
+			// Counted into the two tabs a client has (F-0314).
+			if ( $actor->is_client() ) {
+				$tab = in_array( $tab, array( 'chats', 'mentions' ), true ) ? 'chats' : 'updates';
+			}
+			$out[ $tab ] = ( $out[ $tab ] ?? 0 ) + (int) $row['c'];
+			$out['all'] += (int) $row['c'];
 		}
 		return $out;
 	}
@@ -602,7 +768,7 @@ final class Notifier {
 	 */
 	public function mark( Actor $actor, array $in ): array {
 		global $wpdb;
-		$table = esc_sql( $this->plugin->entities()->get( 'notifications' )->table() );
+		$table = $this->plugin->entities()->get( 'notifications' )->table();
 		$set   = array();
 		$args  = array();
 		if ( isset( $in['read'] ) && $in['read'] ) {
@@ -636,7 +802,7 @@ final class Notifier {
 			$where .= ' AND uid IN (' . implode( ',', array_fill( 0, count( $uids ), '%s' ) ) . ')';
 			$args   = array_merge( $args, $uids );
 		}
-		$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET " . implode( ', ', $set ) . " WHERE {$where}", $args ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Columns are fixed strings above; every value is a placeholder.
+		$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET " . implode( ', ', $set ) . " WHERE {$where}", $args ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
 		return $this->counts( $actor );
 	}
 
@@ -660,13 +826,37 @@ final class Notifier {
 		if ( (int) $member['id'] === $actor->member_id ) {
 			return $member;
 		}
+		$clients = 'client' === $member['kind'] ? $this->plugin->get( \Cliezoo\Platform\Members\Members::class )->client_ids( (int) $member['id'] ) : array();
 		$allowed = $actor->is_admin()
-			|| ( 'client' === $member['kind'] && $actor->allows( 'clients_edit' ) )
-			|| ( 'client' === $member['kind'] && $actor->is_client_admin() && array_intersect( $actor->client_ids, $this->plugin->get( \Cliezoo\Platform\Members\Members::class )->client_ids( (int) $member['id'] ) ) );
+			|| ( $clients && $actor->is_staff() && $actor->allows( 'clients_edit' ) && $this->may_edit_a_client( $actor, $clients ) )
+			// Their role is the one at the company they are looking at, so
+			// that company is the only one it reaches: Client Admin at A
+			// and viewer at B is not an admin of B's people (G-0284).
+			|| ( $clients && $actor->is_client_admin() && in_array( $actor->active_client_id, array_map( 'intval', $clients ), true ) );
 		if ( ! $allowed ) {
 			throw ActionError::forbidden();
 		}
 		return $member;
+	}
+
+	/**
+	 * Whether a staff member may change one of these clients. The
+	 * clients_edit toggle alone reached every client contact in the
+	 * workspace, whatever the clients the person may see (D-0321).
+	 *
+	 * @param Actor $actor   Actor.
+	 * @param int[] $clients Client ids the contact belongs to.
+	 * @return bool
+	 */
+	private function may_edit_a_client( Actor $actor, array $clients ): bool {
+		$entity = $this->plugin->entities()->get( 'clients' );
+		$rows   = $this->plugin->service( 'clients' )->repository()->find_many( array_map( 'intval', $clients ) );
+		foreach ( $rows as $row ) {
+			if ( empty( $row['deleted_at'] ) && $this->plugin->policy()->can( $actor, 'update', $entity, $row ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -685,6 +875,9 @@ final class Notifier {
 			if ( array_key_exists( $key, $in ) ) {
 				$data[ $key ] = is_bool( $in[ $key ] ) ? (int) $in[ $key ] : $in[ $key ];
 			}
+		}
+		if ( isset( $in['channel_digests'] ) ) {
+			$this->save_channel_digests( $member, (array) $in['channel_digests'], $row, $data );
 		}
 		if ( array_key_exists( 'work_days', $in ) ) {
 			$days              = self::work_days( array( 'work_days' => (array) $in['work_days'] ) );
@@ -705,10 +898,88 @@ final class Notifier {
 			}
 			$data['matrix'] = wp_json_encode( $clean );
 		}
+		// Switched back to one email each, what was waiting for a digest
+		// goes the instant way: the digest it waited for no longer comes,
+		// so it was never sent (D-0325).
+		if ( array_key_exists( 'digest', $in ) && 'instant' === (string) $in['digest'] ) {
+			$this->plugin->service( 'notifications' )->repository()->update_where(
+				array( 'emailed' => 'pending' ),
+				array(
+					'member_id' => (int) $member['id'],
+					'emailed'   => 'digest',
+				)
+			);
+		}
+		if ( ! isset( $in['matrix'] ) && isset( $in['preset'] ) && 'custom' !== (string) $in['preset'] ) {
+			// A preset chosen decides every event. The changes kept from
+			// a custom save sat over it, so the screen named the new
+			// preset and nothing changed (D-0322).
+			$data['matrix'] = null;
+		}
 		if ( $row ) {
 			$repo->update( (int) $row['id'], $data );
 		} else {
 			$repo->insert( $data + array( 'member_id' => (int) $member['id'] ) );
+		}
+		// A client choosing their own emails is said on their contact too:
+		// the studio's Notifications tab kept showing what the studio last
+		// picked (F-0110). Written straight to the row, so it does not come
+		// back here as a change.
+		if ( 'client' === (string) ( $member['kind'] ?? '' ) && isset( $in['preset'] ) && $this->plugin->entities()->has( 'contacts' )
+			&& in_array( (string) $in['preset'], array( 'default', 'everything', 'important', 'messages_mentions', 'nothing' ), true ) ) {
+			$this->plugin->service( 'contacts' )->repository()->update_where(
+				array( 'notification_preset' => (string) $in['preset'] ),
+				array( 'member_id' => (int) $member['id'] )
+			);
+		}
+	}
+
+	/**
+	 * Keeps the digest chosen for each channel that can send one. A channel
+	 * put back to "right away" sends what was waiting for it at once, so
+	 * nothing is stranded (as with email, D-0325).
+	 *
+	 * @param array<string, mixed>      $member Member row.
+	 * @param array<string, mixed>      $in     Channel => schedule.
+	 * @param array<string, mixed>|null $row    The saved preferences.
+	 * @param array<string, mixed>      $data   What is being saved.
+	 * @return void
+	 */
+	private function save_channel_digests( array $member, array $in, ?array $row, array &$data ): void {
+		$registry = $this->plugin->get( ChannelRegistry::class );
+		$chosen   = $row ? (array) json_decode( (string) ( $row['channel_digests'] ?? '' ), true ) : array();
+		$released = array();
+		foreach ( $in as $channel => $schedule ) {
+			if ( ! isset( $registry->digestible()[ $channel ] ) || ! in_array( $schedule, array( 'instant', 'hourly', 'daily', 'weekly' ), true ) ) {
+				continue;
+			}
+			if ( 'instant' === $schedule && 'instant' !== ( $chosen[ $channel ] ?? 'instant' ) ) {
+				$released[] = (string) $channel;
+			}
+			$chosen[ $channel ] = $schedule;
+		}
+		$data['channel_digests'] = wp_json_encode( $chosen );
+		if ( ! $released ) {
+			return;
+		}
+		global $wpdb;
+		$table = $this->plugin->entities()->get( 'notifications' )->table();
+		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
+		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$table} WHERE member_id = %d AND held IS NOT NULL AND held <> ''", (int) $member['id'] ), ARRAY_A );
+		foreach ( $rows as $one ) {
+			$held = explode( ',', (string) $one['held'] );
+			$go   = array_intersect( $held, $released );
+			if ( ! $go ) {
+				continue;
+			}
+			$left = array_diff( $held, $go );
+			$wpdb->update( $table, array( 'held' => $left ? implode( ',', $left ) : null ), array( 'id' => (int) $one['id'] ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Releasing what waited.
+			foreach ( $go as $channel ) {
+				$deliver = $registry->deliverer( $channel );
+				if ( $deliver ) {
+					call_user_func( $deliver, $one, $member );
+				}
+			}
 		}
 	}
 
@@ -731,21 +1002,42 @@ final class Notifier {
 			}
 		}
 		return array(
-			'member'         => array(
+			'member'          => array(
 				'uid'   => (string) $member['uid'],
 				'label' => (string) $member['name'],
 			),
-			'preset'         => (string) ( $pref['preset'] ?? 'default' ),
-			'matrix'         => $matrix,
-			'digest'         => (string) ( $pref['digest'] ?? 'instant' ),
-			'digest_hour'    => (int) ( $pref['digest_hour'] ?? 8 ),
-			'quiet_start'    => $pref['quiet_start'] ?? null,
-			'quiet_end'      => $pref['quiet_end'] ?? null,
-			'quiet_weekends' => ! empty( $pref['quiet_weekends'] ),
-			'work_start'     => $pref['work_start'] ?? null,
-			'work_end'       => $pref['work_end'] ?? null,
-			'work_days'      => self::work_days( $pref ),
+			'preset'          => (string) ( $pref['preset'] ?? 'default' ),
+			'matrix'          => $matrix,
+			'digest'          => (string) ( $pref['digest'] ?? 'instant' ),
+			'digest_hour'     => (int) ( $pref['digest_hour'] ?? 8 ),
+			// Each channel that can send a digest, and the one chosen.
+			'channel_digests' => $this->channel_digests_for_ui( $pref ),
+			'quiet_start'     => $pref['quiet_start'] ?? null,
+			'quiet_end'       => $pref['quiet_end'] ?? null,
+			'quiet_weekends'  => ! empty( $pref['quiet_weekends'] ),
+			'work_start'      => $pref['work_start'] ?? null,
+			'work_end'        => $pref['work_end'] ?? null,
+			'work_days'       => self::work_days( $pref ),
 		);
+	}
+
+	/**
+	 * The channels that can send a digest, with the schedule chosen.
+	 *
+	 * @param array<string, mixed> $pref Preference row.
+	 * @return array<int, array<string, string>>
+	 */
+	private function channel_digests_for_ui( array $pref ): array {
+		$chosen = (array) json_decode( (string) ( $pref['channel_digests'] ?? '' ), true );
+		$out    = array();
+		foreach ( $this->plugin->get( ChannelRegistry::class )->digestible() as $id => $label ) {
+			$out[] = array(
+				'channel' => (string) $id,
+				'label'   => (string) $label,
+				'digest'  => (string) ( $chosen[ $id ] ?? 'instant' ),
+			);
+		}
+		return $out;
 	}
 
 	/**

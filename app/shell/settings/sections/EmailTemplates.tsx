@@ -46,11 +46,82 @@ type Template = {
 	closing?: string;
 	button_label?: string;
 	button_url?: string;
+	/** A picture across the top of the email (D-0349). */
+	hero_image?: string;
+	/** The details box: label and value rows (D-0349). */
+	card?: Array< { label: string; value: string } >;
 };
 
 type Preview = { subject: string; html: string; test_sent?: boolean };
 
 /** The parts a studio edits, in the order they are read. */
+/**
+ * What every email can say besides its own words, in the groups the
+ * Mailer gives them (Mailer::context): the studio, its branding, and who
+ * the email is for.
+ */
+function sharedGroups(): Array< { label: string; names: string[] } > {
+	return [
+		{
+			label: __( 'The studio', 'cliezoo' ),
+			names: [
+				'workspace.name',
+				'workspace.url',
+				'workspace.currency',
+				'today',
+			],
+		},
+		{
+			label: __( 'Branding', 'cliezoo' ),
+			names: [
+				'branding.logo',
+				'branding.accent',
+				'branding.signature',
+				'branding.workspace_name',
+			],
+		},
+		{
+			label: __( 'Who it is for (in {{#if …}})', 'cliezoo' ),
+			names: [ 'isClient', 'isTeamMember' ],
+		},
+	];
+}
+
+/**
+ * One named group of variables, each copied when pressed.
+ *
+ * @param root0       Props.
+ * @param root0.label The group's name.
+ * @param root0.names Its variables.
+ */
+function VariableGroup( { label, names }: { label: string; names: string[] } ) {
+	return (
+		<div className="mt-2">
+			<p className="text-xs font-medium text-muted">{ label }</p>
+			<p className="mt-1 flex flex-wrap gap-1">
+				{ names.map( ( name ) => (
+					<button
+						key={ name }
+						type="button"
+						onClick={ () =>
+							copyText(
+								`{{${ name }}}`,
+								__(
+									'Copied. Paste it where it belongs.',
+									'cliezoo'
+								)
+							)
+						}
+						className="rounded bg-sunken px-1.5 py-0.5 font-mono text-xs text-fg hover:bg-accent-subtle"
+					>
+						{ `{{${ name }}}` }
+					</button>
+				) ) }
+			</p>
+		</div>
+	);
+}
+
 function partList() {
 	return [
 		{ key: 'subject' as const, label: __( 'Subject', 'cliezoo' ) },
@@ -66,8 +137,21 @@ function partList() {
 			key: 'button_url' as const,
 			label: __( 'Where the button goes', 'cliezoo' ),
 		},
+		{
+			key: 'hero_image' as const,
+			label: __( 'Picture across the top (its address)', 'cliezoo' ),
+		},
 	];
 }
+
+/** The longest each part may be, as the server keeps it (D-0343). */
+const LIMITS: Record< string, number > = {
+	subject: 200,
+	subject_client: 200,
+	button_label: 100,
+	body: 5000,
+	hero_image: 500,
+};
 
 export default function EmailTemplates() {
 	const queries = useQueryClient();
@@ -115,6 +199,11 @@ export default function EmailTemplates() {
 		greeting: draft?.greeting ?? '',
 		body: draft?.body ?? '',
 		closing: draft?.closing ?? '',
+		subject_client: draft?.subject_client ?? '',
+		button_label: draft?.button_label ?? '',
+		button_url: draft?.button_url ?? '',
+		hero_image: draft?.hero_image ?? '',
+		card: draft?.card ?? [],
 	} );
 	const typed = useDebounced( wording, 400 );
 
@@ -144,9 +233,30 @@ export default function EmailTemplates() {
 	const save = async () => {
 		setBusy( true );
 		try {
-			await api.put( `/email-templates/${ chosen }`, {
-				parts: draft ?? {},
-			} );
+			// Only the parts somebody changed. Sending all of them stored the
+			// wording in the admin's language as the studio's own, so an
+			// email in another language lost its own body after a subject
+			// was edited (D-0343).
+			const loaded = ( one.data ?? {} ) as Template;
+			const parts = Object.fromEntries(
+				partList()
+					.map( ( part ) => part.key )
+					.filter(
+						( key ) =>
+							( draft?.[ key ] ?? '' ) !== ( loaded[ key ] ?? '' )
+					)
+					.map( ( key ) => [ key, draft?.[ key ] ?? '' ] )
+			);
+			// The details box, when its rows changed.
+			if (
+				JSON.stringify( draft?.card ?? [] ) !==
+				JSON.stringify( loaded.card ?? [] )
+			) {
+				parts.card = ( draft?.card ?? [] ).filter(
+					( row ) => '' !== row.label.trim()
+				) as unknown as string;
+			}
+			await api.put( `/email-templates/${ chosen }`, { parts } );
 			toast.success( __( 'Saved.', 'cliezoo' ) );
 			queries.invalidateQueries( { queryKey: [ 'email-templates' ] } );
 		} catch ( error ) {
@@ -259,41 +369,43 @@ export default function EmailTemplates() {
 									variant="row"
 									props={ { template: draft.key } }
 								/>
-								{ !! draft.variables?.length && (
-									<Alert tone="info">
-										<p>
-											{ __(
-												'These stand in for the real thing when it is sent:',
+								<Alert tone="info">
+									<p>
+										{ __(
+											'These stand in for the real thing when it is sent:',
+											'cliezoo'
+										) }
+									</p>
+									{ !! draft.variables?.length && (
+										<VariableGroup
+											label={ __(
+												'This email',
 												'cliezoo'
 											) }
-										</p>
-										<p className="mt-1 flex flex-wrap gap-1">
-											{ draft.variables.map( ( name ) => (
-												<button
-													key={ name }
-													type="button"
-													onClick={ () =>
-														copyText(
-															`{{${ name }}}`,
-															__(
-																'Copied. Paste it where it belongs.',
-																'cliezoo'
-															)
-														)
-													}
-													className="rounded bg-sunken px-1.5 py-0.5 font-mono text-xs text-fg hover:bg-accent-subtle"
-												>
-													{ `{{${ name }}}` }
-												</button>
-											) ) }
-										</p>
-									</Alert>
-								) }
+											names={ draft.variables }
+										/>
+									) }
+									{ sharedGroups().map( ( group ) => (
+										<VariableGroup
+											key={ group.label }
+											{ ...group }
+										/>
+									) ) }
+								</Alert>
 
 								{ partList().map( ( part ) => (
 									<TextField
 										key={ String( part.key ) }
 										label={ part.label }
+										// The body is paragraphs; marked as
+										// such and never passed on, it was a
+										// one-line box (D-0343).
+										multiline={ 'lines' in part }
+										// The server's own limits, shown where they are typed (D-0343).
+										maxLength={
+											LIMITS[ String( part.key ) ]
+										}
+										rows={ 'lines' in part ? 8 : undefined }
 										value={
 											( draft[ part.key ] as string ) ??
 											''
@@ -314,6 +426,103 @@ export default function EmailTemplates() {
 										}
 									/>
 								) ) }
+
+								{ /* The details box, written {{card}} where it
+								     goes in the message (D-0349). */ }
+								<fieldset className="space-y-2">
+									<legend className="text-sm font-medium text-fg">
+										{ __( 'Details box', 'cliezoo' ) }
+									</legend>
+									{ ( draft.card ?? [] ).map( ( row, at ) => (
+										<div
+											key={ at }
+											className="flex flex-wrap items-end gap-2"
+										>
+											<TextField
+												label={ __(
+													'Label',
+													'cliezoo'
+												) }
+												className="w-40"
+												maxLength={ 100 }
+												value={ row.label }
+												onChange={ ( value: string ) =>
+													setDraft( {
+														...draft,
+														card: (
+															draft.card ?? []
+														).map( ( line, i ) =>
+															i === at
+																? {
+																		...line,
+																		label: value,
+																	}
+																: line
+														),
+													} )
+												}
+											/>
+											<TextField
+												label={ __(
+													'Says',
+													'cliezoo'
+												) }
+												className="min-w-48 flex-1"
+												maxLength={ 200 }
+												value={ row.value }
+												onChange={ ( value: string ) =>
+													setDraft( {
+														...draft,
+														card: (
+															draft.card ?? []
+														).map( ( line, i ) =>
+															i === at
+																? {
+																		...line,
+																		value,
+																	}
+																: line
+														),
+													} )
+												}
+											/>
+											<Button
+												size="sm"
+												variant="ghost"
+												onPress={ () =>
+													setDraft( {
+														...draft,
+														card: (
+															draft.card ?? []
+														).filter(
+															( _one, i ) =>
+																i !== at
+														),
+													} )
+												}
+											>
+												{ __(
+													'Take it off',
+													'cliezoo'
+												) }
+											</Button>
+										</div>
+									) ) }
+									<Button
+										size="sm"
+										onPress={ () =>
+											setDraft( {
+												...draft,
+												card: [
+													...( draft.card ?? [] ),
+													{ label: '', value: '' },
+												],
+											} )
+										}
+									>
+										{ __( 'Add a line', 'cliezoo' ) }
+									</Button>
+								</fieldset>
 
 								<div className="flex flex-wrap gap-2">
 									<Button

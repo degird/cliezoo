@@ -42,6 +42,32 @@ final class TeamActions {
 	}
 
 	/**
+	 * The contact a client's invitation was made for, checked as a change to
+	 * that contact: the invite right alone let someone limited to their own
+	 * clients cancel or resend another client's invitation (F-0305).
+	 *
+	 * @param Plugin $plugin Plugin.
+	 * @param Actor  $actor  Who is acting.
+	 * @param string $uid    The invited member's uid.
+	 * @return array<string, mixed>|null The contact, or null for a staff invitation.
+	 * @throws ActionError When that contact is not theirs to change.
+	 */
+	private static function contact_of( Plugin $plugin, Actor $actor, string $uid ): ?array {
+		$member = $plugin->service( 'members' )->repository()->find_by_uid( $uid );
+		if ( ! $member || 'client' !== (string) $member['kind'] ) {
+			return null;
+		}
+		$contact = $plugin->service( 'contacts' )->repository()->first( array( 'member_id' => (int) $member['id'] ) );
+		if ( ! $contact ) {
+			if ( $actor->is_admin() ) {
+				return null;
+			}
+			throw ActionError::forbidden();
+		}
+		return $plugin->service( 'contacts' )->load( $actor, (string) $contact['uid'], \Cliezoo\Platform\Permissions\Policy::UPDATE );
+	}
+
+	/**
 	 * Actions.
 	 *
 	 * @param ActionRegistry $registry Registry.
@@ -81,14 +107,30 @@ final class TeamActions {
 			Op::make( 'members.invite_resend', __( 'Send an invitation again', 'cliezoo' ) )
 				->input( array( 'uid' => Op::uid() ) )
 				->allow( static fn( Actor $a ): bool => $a->is_staff() )
-				->run( static fn( Actor $a, array $in ): array => $invites()->resend( $a, (string) $in['uid'] ) )
+				->run(
+					static function ( Actor $a, array $in ) use ( $plugin, $invites ): array {
+						self::contact_of( $plugin, $a, (string) $in['uid'] );
+						return $invites()->resend( $a, (string) $in['uid'] );
+					}
+				)
 				->rest( 'POST', '/members/(?P<uid>[0-9A-HJKMNP-TV-Z]{26})/invite/resend' )
 		);
 		$registry->add(
 			Op::make( 'members.invite_revoke', __( 'Cancel an invitation', 'cliezoo' ) )
 				->input( array( 'uid' => Op::uid() ) )
 				->allow( static fn( Actor $a ): bool => $a->is_staff() )
-				->run( static fn( Actor $a, array $in ): array => $invites()->revoke( $a, (string) $in['uid'] ) )
+				->run(
+					static function ( Actor $a, array $in ) use ( $plugin, $invites ): array {
+						$contact = self::contact_of( $plugin, $a, (string) $in['uid'] );
+						if ( $contact ) {
+							// The same way the contact's own Cancel goes, so the
+							// contact is not left saying it was invited.
+							$plugin->get( \Cliezoo\Platform\Contacts\Contacts::class )->cancel_invite( $a, $contact );
+							return array( 'revoked' => true );
+						}
+						return $invites()->revoke( $a, (string) $in['uid'] );
+					}
+				)
 				->rest( 'POST', '/members/(?P<uid>[0-9A-HJKMNP-TV-Z]{26})/invite/revoke' )
 				->with( array( 'destructive' => true ) )
 		);

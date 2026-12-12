@@ -54,6 +54,15 @@ final class SettingsActions {
 	);
 
 	/**
+	 * Settings inside a module that only an administrator changes, whoever
+	 * may change the rest of it: wiping every table on uninstall, and a
+	 * log that writes request details to disk (F-0349).
+	 */
+	private const ADMIN_ONLY = array(
+		'workspace' => array( 'delete_data_on_uninstall', 'debug_log' ),
+	);
+
+	/**
 	 * Registers the actions.
 	 *
 	 * @param ActionRegistry $registry Registry.
@@ -100,7 +109,7 @@ final class SettingsActions {
 		$registry->add(
 			Op::make( 'settings.get', __( 'Read settings', 'cliezoo' ) )
 				->input( array( 'module' => $module ) )
-				->allow( static fn( Actor $a, array $in ): bool => self::can_read( $a, (string) $in['module'] ) )
+				->allow( static fn( Actor $a, array $in ): bool => self::can_read( $a, (string) ( $in['module'] ?? '' ) ) )
 				->run(
 					static function ( Actor $a, array $in ) use ( $plugin ): array {
 						$name = (string) $in['module'];
@@ -132,7 +141,7 @@ final class SettingsActions {
 						),
 					)
 				)
-				->allow( static fn( Actor $a, array $in ): bool => self::can_edit( $a, (string) $in['module'] ) )
+				->allow( static fn( Actor $a, array $in ): bool => self::can_edit( $a, (string) ( $in['module'] ?? '' ) ) )
 				->run(
 					static function ( Actor $a, array $in ) use ( $plugin ): array {
 						$name   = (string) $in['module'];
@@ -142,6 +151,15 @@ final class SettingsActions {
 						}
 						// A masked secret sent back unchanged leaves the stored one alone.
 						$values = array_filter( $values, static fn( $value ): bool => '__cliezoo_secret__' !== $value );
+						if ( ! $a->is_admin() ) {
+							// Sent back unchanged is fine: a form saves what it shows.
+							$now = $plugin->settings()->all( $name );
+							foreach ( self::ADMIN_ONLY[ $name ] ?? array() as $key ) {
+								if ( array_key_exists( $key, $values ) && empty( $values[ $key ] ) === ! empty( $now[ $key ] ) ) {
+									throw ActionError::forbidden();
+								}
+							}
+						}
 						self::extra_validation( $name, $values );
 						// Masked on the way out as well as the way in: a secret
 						// is write-only, and saving is not a way to read it back.
@@ -330,7 +348,7 @@ final class SettingsActions {
 	private static function extra_validation( string $module, array $values ): void {
 		$errors = array();
 		if ( 'workspace' === $module ) {
-			if ( isset( $values['timezone'] ) && ! in_array( (string) $values['timezone'], \DateTimeZone::listIdentifiers(), true ) && ! preg_match( '/^UTC[+-]\d{1,2}(:\d{2})?$/', (string) $values['timezone'] ) ) {
+			if ( isset( $values['timezone'] ) && ! in_array( (string) $values['timezone'], \DateTimeZone::listIdentifiers( \DateTimeZone::ALL_WITH_BC ), true ) && ! preg_match( '/^UTC[+-]\d{1,2}(:\d{2})?$/', (string) $values['timezone'] ) ) {
 				$errors['timezone'] = __( 'Please choose a time zone from the list.', 'cliezoo' );
 			}
 			if ( isset( $values['currency'] ) && ! Currencies::exists( (string) $values['currency'] ) ) {
@@ -370,6 +388,12 @@ final class SettingsActions {
 					$errors[ $key ] = __( 'Please enter a valid email address.', 'cliezoo' );
 				}
 			}
+		}
+		// The zone deliveries are counted in: one PHP knows, old names
+		// included, or it would be ignored without a word.
+		if ( 'documents' === $module && '' !== (string) ( $values['delivery_timezone'] ?? '' )
+			&& ! in_array( (string) $values['delivery_timezone'], \DateTimeZone::listIdentifiers( \DateTimeZone::ALL_WITH_BC ), true ) ) {
+			$errors['delivery_timezone'] = __( 'Please choose a time zone from the list.', 'cliezoo' );
 		}
 		if ( 'ai' === $module && isset( $values['revoye_base'] ) && '' !== (string) $values['revoye_base'] ) {
 			// The key is sent to whatever this address says. An address that

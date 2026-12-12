@@ -1,5 +1,5 @@
 /**
- * Query cache (one per page, shared by every bundle) and entity hooks.
+ * Query cache (one per page, shared by Free and Pro) and entity hooks.
  */
 import {
 	QueryClient,

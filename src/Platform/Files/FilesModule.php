@@ -21,6 +21,7 @@ use Cliezoo\Infrastructure\Storage\FileText;
 use Cliezoo\Infrastructure\Storage\FileValidator;
 use Cliezoo\Infrastructure\Storage\LocalCopy;
 use Cliezoo\Infrastructure\Storage\StorageDriverRegistry;
+use Cliezoo\Platform\Ai\Context;
 use Cliezoo\Platform\Permissions\AccessService;
 use Cliezoo\Platform\Permissions\Actor;
 use Cliezoo\Platform\Permissions\Policy;
@@ -138,6 +139,38 @@ final class FilesModule extends BaseModule {
 		// A client's or project's files, when it is deleted for good.
 		( new OwnerGone( $plugin ) )->hooks();
 
+		// What a file says, for AI asked about it ("Summarise this file"):
+		// read on this site, as the person may see the file already.
+		add_filter(
+			'cliezoo_ai_record_context',
+			static function ( $extra, $entity, $row, $actor = null, $internal = true ) use ( $plugin ) {
+				unset( $actor );
+				// For a draft that may reach the client, only a file shared with
+				// clients (or public) says what it says.
+				if ( false === $internal && is_array( $row ) && ! in_array( (string) ( $row['access'] ?? '' ), array( 'clients', 'public' ), true ) ) {
+					return $extra;
+				}
+				if ( ! $entity instanceof Entity || 'files' !== $entity->name || ! is_array( $row ) || 'upload' !== (string) ( $row['kind'] ?? '' ) || 'ready' !== (string) ( $row['status'] ?? '' ) || ! in_array( (string) ( $row['mime'] ?? '' ), FileText::READS, true ) ) {
+					return $extra;
+				}
+				$copy = LocalCopy::of( $plugin->get( StorageDriverRegistry::class )->get( (string) $row['storage_driver'] ), (string) $row['object_key'], FileText::MOST_BYTES );
+				if ( null === $copy ) {
+					return $extra;
+				}
+				try {
+					$text = FileText::of( $copy->path, (string) $row['mime'] );
+				} finally {
+					$copy->release();
+				}
+				if ( '' === $text ) {
+					return $extra;
+				}
+				return trim( (string) $extra . "\n\n" . __( 'What the file says:', 'cliezoo' ) . "\n" . $plugin->get( Context::class )->fit( $text, 12000 ) );
+			},
+			10,
+			5
+		);
+
 		// A folder with comments off is closed to discussion all the way
 		// down: on the folder, and on every file in it or below it.
 		add_filter(
@@ -184,9 +217,11 @@ final class FilesModule extends BaseModule {
 					'attached' => null,
 				);
 				// Whether its folders let anybody discuss or review it.
-				$tools                = $plugin->get( FolderTools::class );
-				$out['comments_off']  = $tools->switched_off( (int) ( $row['folder_id'] ?? 0 ), 'comments_off' );
-				$out['approvals_off'] = $tools->switched_off( (int) ( $row['folder_id'] ?? 0 ), 'approvals_off' );
+				$tools               = $plugin->get( FolderTools::class );
+				$out['comments_off'] = $tools->switched_off( (int) ( $row['folder_id'] ?? 0 ), 'comments_off' );
+				// A client's proof of payment is evidence, not work to sign off.
+				$out['approvals_off'] = 'payment_receipt' === (string) ( $row['purpose'] ?? '' )
+					|| $tools->switched_off( (int) ( $row['folder_id'] ?? 0 ), 'approvals_off' );
 				$type                 = (string) ( $row['object_type'] ?? '' );
 				$id                   = (int) ( $row['object_id'] ?? 0 );
 				if ( 'comments' === $type && $id ) {
@@ -250,6 +285,11 @@ final class FilesModule extends BaseModule {
 						? Downloads::signed_url( (string) $row['uid'], HOUR_IN_SECONDS, 'thumb_medium' )
 						: null;
 					$out[ $i ]['viewed'] = Downloads::shown( (string) ( $row['mime'] ?? '' ) );
+					// A picture of a file the browser cannot show (one an add-on
+					// drew from a design or an office file), to look at instead.
+					$out[ $i ]['picture'] = ! $out[ $i ]['viewed'] && isset( $thumbs['large'] ) && 'ready' === ( $row['status'] ?? '' )
+						? Downloads::signed_url( (string) $row['uid'], HOUR_IN_SECONDS, 'thumb_large' )
+						: null;
 				}
 				return $out;
 			},
@@ -451,6 +491,39 @@ final class FilesModule extends BaseModule {
 					$plugin->get( AccessService::class )->copy( 'folders', (int) $row['parent_id'], (int) $row['id'] );
 				}
 			}
+		);
+
+		// A folder is put inside another only by somebody who may change
+		// that one: made inside a folder shared with them 'to view', it took
+		// that folder's sharing (the client's, say) and was theirs to fill.
+		$inside = static function ( array $data, ?array $row, $actor ) use ( $plugin ): void {
+			$parent = (int) ( $data['parent_id'] ?? 0 );
+			$was    = (int) ( $row['parent_id'] ?? 0 );
+			if ( $parent <= 0 || ! $actor instanceof Actor || $actor->is_system() || $was === $parent ) {
+				return;
+			}
+			$folder = $plugin->service( 'folders' )->repository()->find( $parent );
+			if ( is_array( $folder ) && ! $plugin->policy()->can( $actor, Policy::UPDATE, $plugin->entities()->get( 'folders' ), $folder ) ) {
+				throw ActionError::forbidden();
+			}
+		};
+		add_filter(
+			'cliezoo_folders_before_create',
+			static function ( array $data, $actor ) use ( $inside ): array {
+				$inside( $data, null, $actor );
+				return $data;
+			},
+			5,
+			2
+		);
+		add_filter(
+			'cliezoo_folders_before_update',
+			static function ( array $data, array $row, $actor ) use ( $inside ): array {
+				$inside( $data, $row, $actor );
+				return $data;
+			},
+			5,
+			3
 		);
 
 		// A folder knows where it is before it is saved, and after it moves.

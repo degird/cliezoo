@@ -2,10 +2,18 @@
  * Settings → Email: who the workspace's mail comes from, and — if the
  * studio has a mail server of its own — what to send it through.
  */
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { __ } from '@wordpress/i18n';
 import { api, type ApiError } from '@cliezoo/data';
-import { Alert, Button, Select, Switch, TextField, toast } from '@cliezoo/ui';
+import {
+	Alert,
+	Button,
+	RowHint,
+	Select,
+	Switch,
+	TextField,
+	toast,
+} from '@cliezoo/ui';
 import { Fieldset, SettingsForm, useSettings } from '../useSettings';
 
 /**
@@ -66,6 +74,7 @@ function TryServer() {
 function CheckDomain() {
 	const [ busy, setBusy ] = useState( false );
 	const [ selector, setSelector ] = useState( '' );
+	const selectorHintId = useId();
 	const [ said, setSaid ] = useState< {
 		domain: string;
 		state: string;
@@ -89,10 +98,7 @@ function CheckDomain() {
 			<div className="flex flex-wrap items-end gap-2">
 				<TextField
 					label={ __( 'DKIM selector (optional)', 'cliezoo' ) }
-					description={ __(
-						'Your mail provider names it with the DKIM record, for example google or s1.',
-						'cliezoo'
-					) }
+					aria-describedby={ selectorHintId }
 					value={ selector }
 					onChange={ setSelector }
 				/>
@@ -121,6 +127,12 @@ function CheckDomain() {
 					{ __( 'Check the sending domain', 'cliezoo' ) }
 				</Button>
 			</div>
+			<RowHint id={ selectorHintId }>
+				{ __(
+					'Your mail provider names it with the DKIM record, for example s1.',
+					'cliezoo'
+				) }
+			</RowHint>
 			{ !! said &&
 				Object.entries( said.checks ).map( ( [ key, one ] ) => (
 					<Alert key={ key } tone={ tone( one.state ) }>
@@ -196,7 +208,7 @@ export default function Email() {
 						<TextField
 							label={ __( 'Server', 'cliezoo' ) }
 							description={ __(
-								'The address of your mail server, for example smtp.example.com. Your email provider gives you this.',
+								'The mail server’s address, as your email provider or host gives it.',
 								'cliezoo'
 							) }
 							value={ text( 'smtp_host' ) }

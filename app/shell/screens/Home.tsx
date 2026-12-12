@@ -10,10 +10,10 @@
  */
 import { Suspense } from 'react';
 import { __, _x, sprintf } from '@wordpress/i18n';
-import { Link } from '@tanstack/react-router';
+import { Link, Navigate } from '@tanstack/react-router';
 import { Sparkles } from 'lucide-react';
 import { formatFullDate, getBoot, useUser, type Boot } from '@cliezoo/data';
-import { Alert, EmptyState, Skeleton, buttonClass } from '@cliezoo/ui';
+import { Alert, EmptyState, Skeleton, buttonClass, cx } from '@cliezoo/ui';
 import { Slot, useSlotHasFills } from '../../packages/app/slot';
 import type { NavItem } from '../../packages/app/registry';
 import { ALWAYS_SHOWN, availableItems } from '../nav';
@@ -102,8 +102,18 @@ export default function Home() {
 	const work = useSlotHasFills( 'home.work' );
 	const recent = useSlotHasFills( 'home.recent' );
 	const cards = useSlotHasFills( 'home.cards' );
-	const hasCards = work || recent || cards || widgets.length > 0;
+	const main = work || recent;
+	const side = cards || widgets.length > 0;
+	const hasCards = main || side;
 	if ( client ) {
+		// The studio switched this client's home page off: the first
+		// thing that is on stands in for it (D-0252).
+		const boot = getBoot();
+		const first =
+			false === boot.portal?.home ? waysIn( boot, 1 )[ 0 ] : null;
+		if ( first ) {
+			return <Navigate to={ first.to } replace />;
+		}
 		return <Slot name="home.client" badge={ false } />;
 	}
 
@@ -117,18 +127,41 @@ export default function Home() {
 				{ hasCards ? (
 					<div className="space-y-4">
 						<Part name="home.strip" height="h-16" />
-						<div className="grid gap-4 xl:grid-cols-3">
-							{ work && (
-								<div className="xl:col-span-2">
-									<Part name="home.work" height="h-48" />
+						{ /*
+						 * A main column and a sidebar, as a meeting or a
+						 * document has: each stacks its own cards, so neither
+						 * leaves a hole beside the other. With only one of
+						 * them, that one has the whole width. The sidebar
+						 * waits for a wide screen: next to the menu on a
+						 * smaller one, a third of what is left is too narrow
+						 * for a card of figures.
+						 */ }
+						<div
+							className={ cx(
+								// One column of its width, not of its widest
+								// card's: a long line wraps rather than
+								// pushing past the edge of a phone.
+								'grid grid-cols-1 gap-4',
+								main &&
+									side &&
+									'xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]'
+							) }
+						>
+							{ main && (
+								<div className="grid grid-cols-1 content-start gap-4">
+									{ work && (
+										<Part name="home.work" height="h-48" />
+									) }
+									<Part name="home.recent" height="h-32" />
 								</div>
 							) }
-							<div className="grid content-start gap-4 md:grid-cols-2 xl:grid-cols-1">
-								<Slot name="home.cards" />
-							</div>
+							{ side && (
+								<div className="grid grid-cols-1 content-start gap-4">
+									<Slot name="home.cards" />
+									<Widgets widgets={ widgets } />
+								</div>
+							) }
 						</div>
-						<Widgets widgets={ widgets } />
-						<Part name="home.recent" height="h-32" />
 						<div className="flex flex-wrap gap-2">
 							<Slot name="home.widgets" variant="chip" />
 						</div>

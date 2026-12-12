@@ -5,7 +5,7 @@ import { lazy, Suspense, useState } from 'react';
 import { __, sprintf } from '@wordpress/i18n';
 import { useCreating } from '../../packages/app/useAskedToCreate';
 import { useNavigate } from '@tanstack/react-router';
-import { Plus, UserRound } from 'lucide-react';
+import { Plus, Upload, UserRound } from 'lucide-react';
 import {
 	Button,
 	Dialog,
@@ -14,9 +14,16 @@ import {
 	TextField,
 	toast,
 } from '@cliezoo/ui';
-import { api, type ApiError } from '@cliezoo/data';
+import { api, useQueryClient, type ApiError } from '@cliezoo/data';
 import { PageHeader } from '../../shell/Page';
 import { RecordForm } from '../../packages/app/form/RecordForm';
+const ImportDialog = lazy( () =>
+	import(
+		/* webpackChunkName: "import-dialog" */ '../../packages/app/import/ImportDialog'
+	).then( ( m ) => ( {
+		default: m.ImportDialog,
+	} ) )
+);
 import type { EntityListProps } from '../../packages/app/list/EntityList';
 import { SampleDataOffer } from '../../packages/app/list/SampleDataOffer';
 
@@ -46,6 +53,8 @@ export default function ContactsScreen() {
 	// has to work when the screen is already open, so the ask is watched
 	// rather than read once.
 	const [ adding, setAdding ] = useCreating( true, false );
+	const [ importing, setImporting ] = useState( false );
+	const queries = useQueryClient();
 	// A contact at a company that is not a client yet: the client is made
 	// first, from its name, and the contact is made there.
 	const [ company, setCompany ] = useState( '' );
@@ -83,6 +92,12 @@ export default function ContactsScreen() {
 				actions={
 					<>
 						<Button
+							icon={ <Upload size={ 15 } aria-hidden="true" /> }
+							onPress={ () => setImporting( true ) }
+						>
+							{ __( 'Import', 'cliezoo' ) }
+						</Button>
+						<Button
 							variant="primary"
 							icon={ <Plus size={ 16 } aria-hidden="true" /> }
 							onPress={ () => setAdding( true ) }
@@ -103,6 +118,7 @@ export default function ContactsScreen() {
 						'client',
 						'phone',
 						'status',
+						'portal_status',
 						'email_problem_at',
 					] }
 					rowHref={ ( row: Row ) => `/contacts/${ row.uid }` }
@@ -120,12 +136,17 @@ export default function ContactsScreen() {
 									>
 										{ __( 'Add someone', 'cliezoo' ) }
 									</Button>
+									<Button
+										onPress={ () => setImporting( true ) }
+									>
+										{ __( 'Import a list', 'cliezoo' ) }
+									</Button>
 									<SampleDataOffer />
 								</>
 							}
 						>
 							{ __(
-								'Contacts are the people at your clients — a name and a way to reach them.',
+								'Contacts are the people at your clients. Any of them can be given a way into the portal — or left as a name and a number.',
 								'cliezoo'
 							) }
 						</EmptyState>
@@ -204,6 +225,21 @@ export default function ContactsScreen() {
 				/>
 			</Dialog>
 
+			<Suspense fallback={ null }>
+				{ importing && (
+					<ImportDialog
+						entity="contacts"
+						label={ __( 'Contacts', 'cliezoo' ) }
+						onClose={ () => setImporting( false ) }
+						// What came in shows in the list behind it.
+						onDone={ () =>
+							queries.invalidateQueries( {
+								queryKey: [ 'contacts' ],
+							} )
+						}
+					/>
+				) }
+			</Suspense>
 		</>
 	);
 }
