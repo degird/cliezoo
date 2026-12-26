@@ -23,7 +23,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 /**
  * Validates, stores, presents and filters custom field values.
  *
- * phpcs:disable WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+ * phpcs:disable WordPress.DB.DirectDatabaseQuery
  */
 final class CustomFields {
 
@@ -479,10 +479,9 @@ final class CustomFields {
 		}
 		$table = $this->plugin->entities()->get( 'custom_field_values' )->table();
 		$in    = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT object_id, field_id, value_text, value_number, value_date FROM {$table} WHERE object_type = %s AND object_id IN ({$in})", array_merge( array( $entity->name ), $ids ) ), ARRAY_A );
-		$out  = array();
-		$refs = array();
+		$rows  = (array) $wpdb->get_results( $wpdb->prepare( 'SELECT object_id, field_id, value_text, value_number, value_date FROM %i WHERE object_type = %s AND object_id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')', array_merge( array( $table, $entity->name ), $ids ) ), ARRAY_A );
+		$out   = array();
+		$refs  = array();
 		foreach ( $rows as $row ) {
 			$key = $by_id[ (int) $row['field_id'] ] ?? null;
 			if ( null === $key ) {

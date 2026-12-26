@@ -114,7 +114,7 @@ final class TimeModule extends BaseModule {
 	public static function end_written_time(): int {
 		global $wpdb;
 		$table = cliezoo()->entities()->get( 'time_entries' )->table();
-		return (int) $wpdb->query( "UPDATE {$table} SET ended_at = COALESCE( updated_at, created_at ) WHERE started_at IS NULL AND ended_at IS NULL" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table from code; a one-off migration.
+		return (int) $wpdb->query( $wpdb->prepare( 'UPDATE %i SET ended_at = COALESCE( updated_at, created_at ) WHERE started_at IS NULL AND ended_at IS NULL', $table ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 	}
 
 	/**
@@ -377,10 +377,10 @@ final class TimeModule extends BaseModule {
 					return $parts;
 				}
 				$table = $plugin->entities()->get( 'time_entries' )->table();
-				$row   = (array) $wpdb->get_row( // phpcs:ignore WordPress.DB.DirectDatabaseQuery,PluginCheck.Security.DirectDB.UnescapedDBParameter
+				$row   = (array) $wpdb->get_row( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 					$wpdb->prepare(
-						// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- The table comes from the entity definition.
-						"SELECT COUNT(*) AS seen, COALESCE(SUM(minutes),0) AS minutes, COALESCE(SUM(CASE WHEN billable = 1 THEN amount ELSE 0 END),0) AS billable FROM {$table} WHERE project_id = %d AND deleted_at IS NULL AND ( currency = %s OR currency = '' )",
+						"SELECT COUNT(*) AS seen, COALESCE(SUM(minutes),0) AS minutes, COALESCE(SUM(CASE WHEN billable = 1 THEN amount ELSE 0 END),0) AS billable FROM %i WHERE project_id = %d AND deleted_at IS NULL AND ( currency = %s OR currency = '' )",
+						$table,
 						$id,
 						(string) ( $project['currency'] ?? '' )
 					),
@@ -410,11 +410,11 @@ final class TimeModule extends BaseModule {
 				if ( $id <= 0 ) {
 					return $days;
 				}
-				$table = $plugin->entities()->get( 'time_entries' )->table();
-				$rows  = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery,PluginCheck.Security.DirectDB.UnescapedDBParameter
+				$table           = $plugin->entities()->get( 'time_entries' )->table();
+				$rows            = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 					$wpdb->prepare(
-						// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- The table comes from the entity definition.
-						"SELECT spent_on AS day, COALESCE(SUM(minutes),0) AS minutes FROM {$table} WHERE project_id = %d AND deleted_at IS NULL AND spent_on IS NOT NULL GROUP BY spent_on",
+						'SELECT spent_on AS day, COALESCE(SUM(minutes),0) AS minutes FROM %i WHERE project_id = %d AND deleted_at IS NULL AND spent_on IS NOT NULL GROUP BY spent_on',
+						$table,
 						$id
 					),
 					ARRAY_A

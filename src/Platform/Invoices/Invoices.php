@@ -516,10 +516,10 @@ final class Invoices {
 		global $wpdb;
 		$ids = array_map(
 			'intval',
-			(array) $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery,PluginCheck.Security.DirectDB.UnescapedDBParameter
+			(array) $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 				$wpdb->prepare(
-					// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- The table comes from the entity definition.
-					"SELECT id FROM {$table} WHERE status IN ('open','sent','viewed','partly_paid') AND finalized_at IS NOT NULL AND due_total > 0 AND due_date IS NOT NULL AND due_date < %s AND deleted_at IS NULL ORDER BY due_date ASC LIMIT 200",
+					"SELECT id FROM %i WHERE status IN ('open','sent','viewed','partly_paid') AND finalized_at IS NOT NULL AND due_total > 0 AND due_date IS NOT NULL AND due_date < %s AND deleted_at IS NULL ORDER BY due_date ASC LIMIT 200",
+					$table,
 					$today
 				)
 			)
@@ -651,15 +651,14 @@ final class Invoices {
 		global $wpdb;
 		$table = $this->plugin->entities()->get( 'time_entries' )->table();
 		$in    = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
-		$rows  = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery,PluginCheck.Security.DirectDB.UnescapedDBParameter
+		$rows  = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 			$wpdb->prepare(
-				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- The table comes from the entity definition; the list is %d placeholders, one per id.
-				"SELECT invoice_line_id AS line, COALESCE(SUM(amount),0) AS amount, COALESCE(SUM(minutes),0) AS minutes, MAX(rate) AS rate FROM {$table} WHERE invoice_line_id IN ({$in}) AND deleted_at IS NULL GROUP BY invoice_line_id",
-				$ids
+				'SELECT invoice_line_id AS line, COALESCE(SUM(amount),0) AS amount, COALESCE(SUM(minutes),0) AS minutes, MAX(rate) AS rate FROM %i WHERE invoice_line_id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ') AND deleted_at IS NULL GROUP BY invoice_line_id',
+				array_merge( array( $table ), $ids )
 			),
 			ARRAY_A
 		);
-		$out = array();
+		$out   = array();
 		foreach ( $rows as $row ) {
 			$out[ (int) $row['line'] ] = array(
 				'amount'  => (int) $row['amount'],

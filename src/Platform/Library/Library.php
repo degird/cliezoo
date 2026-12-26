@@ -427,7 +427,7 @@ final class Library {
 			return array();
 		}
 		$in   = implode( ',', array_fill( 0, count( $uids ), '%s' ) );
-		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, uid FROM {$table} WHERE uid IN ({$in})", $uids ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery,PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Table from the entity definition; every value is a placeholder.
+		$rows = (array) $wpdb->get_results( $wpdb->prepare( 'SELECT id, uid FROM %i WHERE uid IN (' . implode( ',', array_fill( 0, count( $uids ), '%s' ) ) . ')', array_merge( array( $table ), $uids ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 		$out  = array();
 		foreach ( $rows as $row ) {
 			$out[ (string) $row['uid'] ] = (int) $row['id'];

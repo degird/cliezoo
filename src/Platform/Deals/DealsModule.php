@@ -648,7 +648,7 @@ final class DealsModule extends BaseModule {
 					}
 					global $wpdb;
 					$table = $plugin->entities()->get( 'pipelines' )->table();
-					$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET is_default = 0 WHERE id <> %d AND is_default = 1", (int) $row['id'] ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table from the entity; values are placeholders.
+					$wpdb->query( $wpdb->prepare( 'UPDATE %i SET is_default = 0 WHERE id <> %d AND is_default = 1', $table, (int) $row['id'] ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 				}
 			);
 		}
@@ -718,10 +718,10 @@ final class DealsModule extends BaseModule {
 				global $wpdb;
 				$table  = $plugin->service( 'deals' )->entity()->table();
 				$chance = max( 0, min( 100, (int) $updated['probability'] ) );
-				$wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery,PluginCheck.Security.DirectDB.UnescapedDBParameter
+				$wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 					$wpdb->prepare(
-						// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- The table comes from the entity definition.
-						"UPDATE {$table} SET probability = %d, expected_value = ROUND(COALESCE(value, 0) * %d / 100) WHERE stage_id = %d AND status = 'open' AND probability_set = 0",
+						"UPDATE %i SET probability = %d, expected_value = ROUND(COALESCE(value, 0) * %d / 100) WHERE stage_id = %d AND status = 'open' AND probability_set = 0",
+						$table,
 						$chance,
 						$chance,
 						(int) $updated['id']

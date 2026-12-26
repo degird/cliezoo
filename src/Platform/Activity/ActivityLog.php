@@ -255,10 +255,10 @@ final class ActivityLog {
 			global $wpdb;
 			$now   = gmdate( 'Y-m-d H:i:s' );
 			$table = $this->plugin->entities()->get( 'clients' )->table();
-			$wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery,PluginCheck.Security.DirectDB.UnescapedDBParameter -- One column on one row, with no history of its own.
+			$wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 				$wpdb->prepare(
-					// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table from code.
-					"UPDATE {$table} SET last_activity_at = %s WHERE id = %d AND ( last_activity_at IS NULL OR last_activity_at < %s )",
+					'UPDATE %i SET last_activity_at = %s WHERE id = %d AND ( last_activity_at IS NULL OR last_activity_at < %s )',
+					$table,
 					$now,
 					$client_id,
 					gmdate( 'Y-m-d H:i:s', time() - MINUTE_IN_SECONDS )
@@ -397,9 +397,7 @@ final class ActivityLog {
 				continue;
 			}
 			$list             = array_keys( $wanted );
-			$holes            = implode( ',', array_fill( 0, count( $list ), '%d' ) );
-			$sql              = "SELECT t.id FROM {$entity->table()} t WHERE t.id IN ({$holes}) AND ( {$scope[0]} )"; // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table from the entity; the scope is the Policy's own SQL with its own placeholders.
-			$found            = (array) $wpdb->get_col( $wpdb->prepare( $sql, array_merge( $list, $scope[1] ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Prepared on this line.
+			$found            = (array) $wpdb->get_col( $wpdb->prepare( 'SELECT t.id FROM %i t WHERE t.id IN (' . implode( ',', array_fill( 0, count( $list ), '%d' ) ) . ") AND ( {$scope[0]} )", array_merge( array( $entity->table() ), $list, $scope[1] ) ) ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 			$allowed[ $type ] = array_fill_keys( array_map( 'intval', $found ), true );
 		}
 		return array_values(

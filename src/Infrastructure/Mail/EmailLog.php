@@ -107,7 +107,7 @@ final class EmailLog {
 	private function only_what_they_may_see( ListQuery $query, Actor $actor, int $client ): void {
 		global $wpdb;
 		$log   = $this->plugin->entities()->get( 'email_log' )->table();
-		$types = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT object_type FROM {$log} WHERE client_id = %d AND object_type IS NOT NULL AND object_type <> ''", $client ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table name from the entity definition.
+		$types = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT object_type FROM %i WHERE client_id = %d AND object_type IS NOT NULL AND object_type <> ''", $log, $client ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 		$parts = array( "( t.object_type IS NULL OR t.object_type = '' )" );
 		$args  = array();
 		foreach ( $types as $type ) {
@@ -125,10 +125,10 @@ final class EmailLog {
 			if ( '1=0' === $scope[0] ) {
 				continue;
 			}
-			$ids = array_map( 'intval', $wpdb->get_col( $wpdb->prepare( "SELECT t.id FROM {$entity->table()} t WHERE t.id IN (SELECT object_id FROM {$log} WHERE client_id = %d AND object_type = %s) AND ({$scope[0]})", array_merge( array( $client, $type ), $scope[1] ) ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table names from entity definitions; the scope is the Policy's own SQL with its own placeholders.
+			$ids = array_map( 'intval', $wpdb->get_col( $wpdb->prepare( "SELECT t.id FROM %i t WHERE t.id IN (SELECT object_id FROM %i WHERE client_id = %d AND object_type = %s) AND ({$scope[0]})", array_merge( array( $entity->table(), $log, $client, $type ), $scope[1] ) ) ) ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 			if ( $ids ) {
-				$parts[] = '( t.object_type = %s AND t.object_id IN (' . implode( ',', $ids ) . ') )';
-				$args[]  = $type;
+				$parts[] = '( t.object_type = %s AND t.object_id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ') )';
+				$args    = array_merge( $args, array( $type ), $ids );
 			}
 		}
 		$query->where( '( ' . implode( ' OR ', $parts ) . ' )', $args );

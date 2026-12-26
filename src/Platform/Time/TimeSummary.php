@@ -107,11 +107,8 @@ final class TimeSummary {
 		$money = $actor->sees_finance();
 
 		$sum = static function ( string $extra, array $more ) use ( $wpdb, $table, $where, $args, $money ): array {
-			$sql = "SELECT COALESCE(SUM(minutes),0) AS minutes, COALESCE(SUM(amount),0) AS amount FROM {$table} WHERE {$where}{$extra}";
-			$all = array_merge( $args, $more );
-			$row = $all
-				? $wpdb->get_row( $wpdb->prepare( $sql, $all ), ARRAY_A ) // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The table comes from the entity definition.
-				: $wpdb->get_row( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The table comes from the entity definition.
+			$sql = "SELECT COALESCE(SUM(minutes),0) AS minutes, COALESCE(SUM(amount),0) AS amount FROM %i WHERE {$where}{$extra}";
+			$row = $wpdb->get_row( $wpdb->prepare( $sql, array_merge( array( $table ), $args, $more ) ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 			$out = array( 'minutes' => (int) ( $row['minutes'] ?? 0 ) );
 			if ( $money ) {
 				$out['amount'] = (int) ( $row['amount'] ?? 0 );
@@ -125,10 +122,7 @@ final class TimeSummary {
 		// What money these figures are in. Sent rather than assumed,
 		// because the screen was showing the workspace's own symbol in
 		// front of them — a studio billing in euros read dollars.
-		$sql  = "SELECT DISTINCT currency FROM {$table} WHERE {$where} AND currency <> '' LIMIT 3";
-		$seen = $args
-			? $wpdb->get_col( $wpdb->prepare( $sql, $args ) ) // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The table comes from the entity definition.
-			: $wpdb->get_col( $sql ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The table comes from the entity definition.
+		$seen = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT currency FROM %i WHERE {$where} AND currency <> '' LIMIT 3", array_merge( array( $table ), $args ) ) ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 
 		return array(
 			'currency' => 1 === count( (array) $seen ) ? (string) $seen[0] : '',
@@ -184,20 +178,25 @@ final class TimeSummary {
 
 		$table = $this->table();
 		if ( 'month' === $by ) {
-			// Written without a format string: this query runs through
-			// prepare() only when it has arguments, and a doubled %% left
-			// in the other case comes back as the literal characters.
-			$sql = "SELECT CONCAT(YEAR(spent_on), '-', LPAD(MONTH(spent_on), 2, '0')) AS band, COALESCE(SUM(minutes),0) AS minutes, COALESCE(SUM(amount),0) AS amount, COUNT(DISTINCT NULLIF(currency, '')) AS currencies, MAX(currency) AS currency"
-				. " FROM {$table} WHERE {$where} GROUP BY band ORDER BY band DESC LIMIT " . self::BANDS;
+			$rows = $wpdb->get_results( // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+				$wpdb->prepare( // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+					"SELECT CONCAT(YEAR(spent_on), '-', LPAD(MONTH(spent_on), 2, '0')) AS band, COALESCE(SUM(minutes),0) AS minutes, COALESCE(SUM(amount),0) AS amount, COUNT(DISTINCT NULLIF(currency, '')) AS currencies, MAX(currency) AS currency"
+					. " FROM %i WHERE {$where} GROUP BY band ORDER BY band DESC LIMIT %d", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+					array_merge( array( $table ), $args, array( self::BANDS ) )
+				),
+				ARRAY_A
+			);
 		} else {
 			$column = $columns[ $by ] ?? 'project_id';
-			$sql    = "SELECT {$column} AS band, COALESCE(SUM(minutes),0) AS minutes, COALESCE(SUM(amount),0) AS amount, COUNT(DISTINCT NULLIF(currency, '')) AS currencies, MAX(currency) AS currency"
-				. " FROM {$table} WHERE {$where} AND {$column} IS NOT NULL GROUP BY {$column} ORDER BY minutes DESC LIMIT " . self::BANDS;
+			$rows   = $wpdb->get_results( // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+				$wpdb->prepare( // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+					"SELECT %i AS band, COALESCE(SUM(minutes),0) AS minutes, COALESCE(SUM(amount),0) AS amount, COUNT(DISTINCT NULLIF(currency, '')) AS currencies, MAX(currency) AS currency"
+					. " FROM %i WHERE {$where} AND %i IS NOT NULL GROUP BY %i ORDER BY minutes DESC LIMIT %d", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+					array_merge( array( $column, $table ), $args, array( $column, $column, self::BANDS ) )
+				),
+				ARRAY_A
+			);
 		}
-
-		$rows = $args
-			? $wpdb->get_results( $wpdb->prepare( $sql, $args ), ARRAY_A ) // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The table and column come from the entity definition.
-			: $wpdb->get_results( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The table and column come from the entity definition.
 
 		$money = $actor->sees_finance();
 		$out   = array();
@@ -236,16 +235,14 @@ final class TimeSummary {
 		}
 		list( $where, $args ) = $this->scope( $actor );
 		$table                = $this->table();
-		$marks                = implode( ',', array_fill( 0, count( $task_ids ), '%d' ) );
-		$rows                 = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery,PluginCheck.Security.DirectDB.UnescapedDBParameter
+		$rows                 = $wpdb->get_results( // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 			$wpdb->prepare(
-				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- The table comes from the entity definition; the placeholders are in $where and $marks, counted.
-				"SELECT task_id, COALESCE(SUM(minutes),0) AS minutes, COALESCE(SUM(CASE WHEN billable = 1 THEN minutes ELSE 0 END),0) AS billable FROM {$table} WHERE {$where} AND task_id IN ({$marks}) GROUP BY task_id",
-				array_merge( $args, $task_ids )
+				"SELECT task_id, COALESCE(SUM(minutes),0) AS minutes, COALESCE(SUM(CASE WHEN billable = 1 THEN minutes ELSE 0 END),0) AS billable FROM %i WHERE {$where} AND task_id IN (" . implode( ',', array_fill( 0, count( $task_ids ), '%d' ) ) . ') GROUP BY task_id', // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+				array_merge( array( $table ), $args, $task_ids )
 			),
 			ARRAY_A
 		);
-		$out = array();
+		$out                  = array();
 		foreach ( (array) $rows as $row ) {
 			$out[ (int) $row['task_id'] ] = array(
 				'minutes'  => (int) $row['minutes'],
@@ -313,10 +310,7 @@ final class TimeSummary {
 		}
 
 		$spent = array();
-		$sql   = "SELECT task_id, COALESCE(SUM(minutes),0) AS minutes FROM {$table} WHERE {$where} AND task_id IS NOT NULL GROUP BY task_id";
-		$rows  = $args
-			? $wpdb->get_results( $wpdb->prepare( $sql, $args ), ARRAY_A ) // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The table comes from the entity definition.
-			: $wpdb->get_results( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The table comes from the entity definition.
+		$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT task_id, COALESCE(SUM(minutes),0) AS minutes FROM %i WHERE {$where} AND task_id IS NOT NULL GROUP BY task_id", array_merge( array( $table ), $args ) ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 		foreach ( (array) $rows as $row ) {
 			$spent[ (int) $row['task_id'] ] = (int) $row['minutes'];
 		}
@@ -346,7 +340,7 @@ final class TimeSummary {
 		// project itself went missing from what it had spent (D-0017).
 		$on_project = 0;
 		if ( $project_row ) {
-			$on_project = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COALESCE(SUM(minutes),0) FROM {$table} WHERE {$where}", $args ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The table comes from the entity definition; the scope is the Policy's own SQL with its own placeholders.
+			$on_project = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COALESCE(SUM(minutes),0) FROM %i WHERE {$where}", array_merge( array( $table ), $args ) ) ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 		}
 		return array(
 			'tasks'   => $tasks,

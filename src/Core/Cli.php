@@ -268,8 +268,14 @@ final class Cli {
 	 * @return void
 	 */
 	public static function migrate(): void {
-		cliezoo()->migrate();
+		$report = cliezoo()->migrate();
+		if ( ! empty( $report['failed'] ) ) {
+			$problem = get_option( \Cliezoo\Core\Data\Migrator::PROBLEM_OPTION );
+			$error   = is_array( $problem ) ? (string) ( $problem['error'] ?? '' ) : '';
+			\WP_CLI::error( 'These tables could not be created: ' . implode( ', ', $report['failed'] ) . ( '' !== $error ? '. The database said: ' . $error : '.' ) );
+		}
 		update_option( 'cliezoo_version', CLIEZOO_VERSION );
+		delete_transient( \Cliezoo\Core\Plugin::MIGRATION_RETRY );
 		\WP_CLI::success( 'Database is up to date.' );
 	}
 

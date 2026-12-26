@@ -145,16 +145,17 @@ final class Health {
 		foreach ( $this->plugin->entities()->all() as $entity ) {
 			foreach ( $entity->unique as $index => $columns ) {
 				$table = $entity->table();
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The table name comes from the entity registry.
-				$found = $wpdb->get_var( $wpdb->prepare( "SHOW INDEX FROM {$table} WHERE Key_name = %s", (string) $index ) );
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+				$found = $wpdb->get_var( $wpdb->prepare( 'SHOW INDEX FROM %i WHERE Key_name = %s', $table, (string) $index ) );
 				if ( null !== $found ) {
 					continue;
 				}
-				$names = array_map( 'strval', (array) $columns );
-				$list  = implode( ', ', $names );
-				$set   = implode( ' AND ', array_map( static fn( string $one ): string => "{$one} IS NOT NULL AND {$one} <> ''", $names ) );
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from the entity registry.
-				$twice     = (int) $wpdb->get_var( "SELECT COUNT(*) FROM ( SELECT 1 FROM {$table} WHERE {$set} GROUP BY {$list} HAVING COUNT(*) > 1 ) AS twice" );
+				$names     = array_map( 'strval', (array) $columns );
+				$pairs     = array_merge( ...array_map( static fn( string $one ): array => array( $one, $one ), $names ) );
+				$marks     = implode( ', ', array_fill( 0, count( $names ), '%i' ) );
+				$list      = implode( ', ', $names );
+				$set       = implode( ' AND ', array_fill( 0, count( $names ), "%i IS NOT NULL AND %i <> ''" ) );
+				$twice     = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM ( SELECT 1 FROM %i WHERE {$set} GROUP BY {$marks} HAVING COUNT(*) > 1 ) AS twice", array_merge( array( $table ), $pairs, $names ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 				$missing[] = sprintf(
 					/* translators: 1: a kind of record, 2: a column, 3: how many values are used twice. */
 					__( '%1$s by %2$s (%3$d used more than once)', 'cliezoo' ),
@@ -846,7 +847,7 @@ final class Health {
 		global $wpdb;
 		$label  = __( 'Email', 'cliezoo' );
 		$table  = $this->plugin->entities()->get( 'email_log' )->table();
-		$failed = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE status = 'failed' AND created_at > %s", gmdate( 'Y-m-d H:i:s', time() - WEEK_IN_SECONDS ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table from code.
+		$failed = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM %i WHERE status = 'failed' AND created_at > %s", $table, gmdate( 'Y-m-d H:i:s', time() - WEEK_IN_SECONDS ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 		if ( $failed > 0 ) {
 			return self::check(
 				'mail',

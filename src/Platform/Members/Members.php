@@ -179,8 +179,8 @@ final class Members {
 			return $fallback;
 		}
 		$table = $this->plugin->entities()->get( 'contacts' )->table();
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table name from code.
-		$role = (string) $wpdb->get_var( $wpdb->prepare( "SELECT portal_role FROM {$table} WHERE member_id = %d AND client_id = %d AND portal_status = 'active' AND deleted_at IS NULL ORDER BY id LIMIT 1", $member_id, $client_id ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+		$role = (string) $wpdb->get_var( $wpdb->prepare( "SELECT portal_role FROM %i WHERE member_id = %d AND client_id = %d AND portal_status = 'active' AND deleted_at IS NULL ORDER BY id LIMIT 1", $table, $member_id, $client_id ) );
 		return in_array( $role, Roles::CLIENT_ROLES, true ) ? $role : $fallback;
 	}
 
@@ -198,8 +198,8 @@ final class Members {
 		$table   = $this->plugin->entities()->get( 'contacts' )->table();
 		$clients = $this->plugin->entities()->get( 'clients' )->table();
 		// A client in the trash is nobody's company to look at any more.
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table names from code.
-		$ids = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT c.client_id FROM {$table} c JOIN {$clients} k ON k.id = c.client_id AND k.deleted_at IS NULL WHERE c.member_id = %d AND c.portal_status = 'active' AND c.deleted_at IS NULL AND c.client_id IS NOT NULL", $member_id ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+		$ids = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT c.client_id FROM %i c JOIN %i k ON k.id = c.client_id AND k.deleted_at IS NULL WHERE c.member_id = %d AND c.portal_status = 'active' AND c.deleted_at IS NULL AND c.client_id IS NOT NULL", $table, $clients, $member_id ) );
 		return array_map( 'intval', (array) $ids );
 	}
 

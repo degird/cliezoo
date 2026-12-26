@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * One manager for every dropdown (cliezoo.md §6.38 "Editable lists").
  * Modules declare their lists with seed values through `cliezoo_lists`.
  *
- * phpcs:disable WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+ * phpcs:disable WordPress.DB.DirectDatabaseQuery
  */
 final class Taxonomies {
 
@@ -70,30 +70,29 @@ final class Taxonomies {
 	 */
 	public function seed(): void {
 		global $wpdb;
-		$table = $this->table();
+		// Every list that has a value, in one query, and every value missing,
+		// in one write: this runs while the plugin is being activated.
+		$there = array_flip( array_map( 'strval', (array) $wpdb->get_col( $wpdb->prepare( 'SELECT DISTINCT list FROM %i', $this->table() ) ) ) );
+		$rows  = array();
 		foreach ( $this->definitions() as $key => $definition ) {
-			// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-			$count = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE list = %s", $key ) );
-			if ( $count > 0 ) {
+			if ( isset( $there[ (string) $key ] ) ) {
 				continue;
 			}
-			$repo = $this->plugin->service( 'taxonomy_terms' )->repository();
 			foreach ( array_values( $definition['seeds'] ) as $position => $seed ) {
-				$repo->insert(
-					array(
-						'list'       => $key,
-						'value'      => $seed[0],
-						'label'      => $seed[1],
-						'color'      => $seed[2] ?? null,
-						// What else a value carries: a sub-type the types it
-						// belongs to (C-0328).
-						'meta'       => isset( $seed[3] ) ? (string) wp_json_encode( $seed[3] ) : null,
-						'position'   => $position,
-						'is_default' => 0 === $position ? 1 : 0,
-					)
+				$rows[] = array(
+					'list'       => $key,
+					'value'      => $seed[0],
+					'label'      => $seed[1],
+					'color'      => $seed[2] ?? null,
+					// What else a value carries: a sub-type the types it
+					// belongs to (C-0328).
+					'meta'       => isset( $seed[3] ) ? (string) wp_json_encode( $seed[3] ) : null,
+					'position'   => $position,
+					'is_default' => 0 === $position ? 1 : 0,
 				);
 			}
 		}
+		$this->plugin->service( 'taxonomy_terms' )->repository()->insert_many( $rows );
 		$this->flush();
 	}
 
@@ -121,7 +120,7 @@ final class Taxonomies {
 			return $cached;
 		}
 		global $wpdb;
-		$rows = (array) $wpdb->get_results( "SELECT uid, list, value, label, color, position, is_default, meta FROM {$this->table()} ORDER BY list, position, id", ARRAY_A );
+		$rows = (array) $wpdb->get_results( $wpdb->prepare( 'SELECT uid, list, value, label, color, position, is_default, meta FROM %i ORDER BY list, position, id', $this->table() ), ARRAY_A );
 		$out  = array();
 		foreach ( $rows as $row ) {
 			$out[ (string) $row['list'] ][] = array(
@@ -262,8 +261,8 @@ final class Taxonomies {
 					$to = (string) $field->default !== $value ? (string) $field->default : '';
 				}
 				$moved += (int) ( null === $to
-					? $wpdb->query( $wpdb->prepare( "UPDATE {$entity->table()} SET {$column} = NULL WHERE {$column} = %s", $value ) ) // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter
-					: $wpdb->query( $wpdb->prepare( "UPDATE {$entity->table()} SET {$column} = %s WHERE {$column} = %s", $to, $value ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter
+					? $wpdb->query( $wpdb->prepare( 'UPDATE %i SET %i = NULL WHERE %i = %s', $entity->table(), $column, $column, $value ) )
+					: $wpdb->query( $wpdb->prepare( 'UPDATE %i SET %i = %s WHERE %i = %s', $entity->table(), $column, $to, $column, $value ) ) );
 			}
 		}
 		$repo->delete( (int) $term['id'] );

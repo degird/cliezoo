@@ -222,17 +222,18 @@ final class Boards {
 		// Every task, in one statement. A loop with a limit would leave the
 		// five hundred and first card readable by the people a board was
 		// just closed to, and nothing would ever come back for it.
-		$statement = $wpdb->prepare(
-			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name from the entity definition; every value is a placeholder.
-			"UPDATE {$table} SET access = %s, access_role = %s, updated_at = %s WHERE board_id = %d AND ( access <> %s OR access_role <> %s )",
-			$share['access'],
-			$share['access_role'],
-			gmdate( 'Y-m-d H:i:s' ),
-			(int) $board['id'],
-			$share['access'],
-			$share['access_role']
-		);
-		return (int) $wpdb->query( $statement ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Prepared above.
+		return (int) $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				'UPDATE %i SET access = %s, access_role = %s, updated_at = %s WHERE board_id = %d AND ( access <> %s OR access_role <> %s )',
+				$table,
+				$share['access'],
+				$share['access_role'],
+				gmdate( 'Y-m-d H:i:s' ),
+				(int) $board['id'],
+				$share['access'],
+				$share['access_role']
+			)
+		); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 	}
 
 	/**
@@ -278,13 +279,12 @@ final class Boards {
 		global $wpdb;
 		$table = $this->plugin->entities()->get( 'tasks' )->table();
 		$where = 't.board_id = %d AND t.completed_at IS NOT NULL AND t.deleted_at IS NULL AND t.archived_at IS NULL AND t.parent_id IS NULL';
-		$args  = array( $board_id );
+		$args  = array( $table, $board_id );
 		if ( null !== $scope ) {
 			$where .= ' AND (' . $scope[0] . ')';
 			$args   = array_merge( $args, $scope[1] );
 		}
-		$sql  = "SELECT t.list_id AS list_id, COUNT(*) AS done FROM {$table} t WHERE {$where} GROUP BY t.list_id"; // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name from the entity definition; the scope is the Policy's own SQL with its own placeholders.
-		$rows = $wpdb->get_results( $wpdb->prepare( $sql, $args ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Prepared on the line above.
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT t.list_id AS list_id, COUNT(*) AS done FROM %i t WHERE {$where} GROUP BY t.list_id", $args ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 		$out  = array();
 		foreach ( (array) $rows as $row ) {
 			$out[ (int) $row['list_id'] ] = (int) $row['done'];
@@ -306,13 +306,12 @@ final class Boards {
 		global $wpdb;
 		$table = $this->plugin->entities()->get( 'tasks' )->table();
 		$where = 't.list_id = %d AND t.deleted_at IS NULL AND t.archived_at IS NULL AND t.parent_id IS NULL';
-		$args  = array( $list_id );
+		$args  = array( $table, $list_id );
 		if ( null !== $scope ) {
 			$where .= ' AND (' . $scope[0] . ')';
 			$args   = array_merge( $args, $scope[1] );
 		}
-		$sql = "SELECT COUNT(*) FROM {$table} t WHERE {$where}"; // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name from the entity definition; the scope is the Policy's own SQL with its own placeholders.
-		return (int) $wpdb->get_var( $wpdb->prepare( $sql, $args ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Prepared on the line above.
+		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM %i t WHERE {$where}", $args ) ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 	}
 
 	/**
@@ -367,14 +366,13 @@ final class Boards {
 	private function open_cards( int $board_id ): array {
 		global $wpdb;
 		$table = $this->plugin->entities()->get( 'tasks' )->table();
-		$sql   = "SELECT * FROM {$table} WHERE board_id = %d AND deleted_at IS NULL AND archived_at IS NULL AND parent_id IS NULL ORDER BY position ASC, id ASC LIMIT %d OFFSET %d"; // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name from the entity definition.
 		// Every open card, a batch at a time: the Table and Calendar read
 		// this and stopped at the first 500 without a word, so on a board
 		// of 600 the last hundred were never shown (F-0190).
 		$out       = array();
 		$this->cut = false;
 		for ( $round = 0; $round < 20; $round++ ) {
-			$rows = (array) $wpdb->get_results( $wpdb->prepare( $sql, $board_id, self::BATCH, $round * self::BATCH ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Prepared on the line above.
+			$rows = (array) $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM %i WHERE board_id = %d AND deleted_at IS NULL AND archived_at IS NULL AND parent_id IS NULL ORDER BY position ASC, id ASC LIMIT %d OFFSET %d', $table, $board_id, self::BATCH, $round * self::BATCH ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 			$out  = array_merge( $out, $rows );
 			if ( count( $rows ) < self::BATCH ) {
 				return $out;
@@ -382,7 +380,7 @@ final class Boards {
 		}
 		// Ten thousand cards is as many as one page holds; past that the
 		// answer says so rather than stopping without a word (G-0326).
-		$this->cut = 1 === (int) $wpdb->get_var( $wpdb->prepare( "SELECT 1 FROM {$table} WHERE board_id = %d AND deleted_at IS NULL AND archived_at IS NULL AND parent_id IS NULL ORDER BY position ASC, id ASC LIMIT 1 OFFSET %d", $board_id, 20 * self::BATCH ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table name from the entity definition; asks only whether one more row exists.
+		$this->cut = 1 === (int) $wpdb->get_var( $wpdb->prepare( 'SELECT 1 FROM %i WHERE board_id = %d AND deleted_at IS NULL AND archived_at IS NULL AND parent_id IS NULL ORDER BY position ASC, id ASC LIMIT 1 OFFSET %d', $table, $board_id, 20 * self::BATCH ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 		return $out;
 	}
 

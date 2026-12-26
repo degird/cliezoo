@@ -26,7 +26,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Event → recipients → preference matrix → in-app row + email (instant,
  * after quiet hours, or in a digest) + extra channels (Pro).
  *
- * phpcs:disable WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+ * phpcs:disable WordPress.DB.DirectDatabaseQuery
  */
 final class Notifier {
 
@@ -381,9 +381,8 @@ final class Notifier {
 	public function release_quiet(): int {
 		global $wpdb;
 		$table = $this->plugin->entities()->get( 'notifications' )->table();
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-		$ids  = $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$table} WHERE emailed = 'pending' AND (snoozed_until IS NULL OR snoozed_until <= %s) ORDER BY id LIMIT 50", gmdate( 'Y-m-d H:i:s' ) ) );
-		$sent = 0;
+		$ids   = $wpdb->get_col( $wpdb->prepare( "SELECT id FROM %i WHERE emailed = 'pending' AND (snoozed_until IS NULL OR snoozed_until <= %s) ORDER BY id LIMIT 50", $table, gmdate( 'Y-m-d H:i:s' ) ) );
+		$sent  = 0;
 		foreach ( (array) $ids as $id ) {
 			$sent += $this->deliver_email( (int) $id ) ? 1 : 0;
 		}
@@ -500,8 +499,7 @@ final class Notifier {
 			if ( null !== $this->quiet_until( $member, $own, $now ) ) {
 				continue;
 			}
-			// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-			$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, title, body, path, event FROM {$table} WHERE member_id = %d AND emailed = 'digest' ORDER BY id LIMIT 100", (int) $member['id'] ), ARRAY_A );
+			$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, title, body, path, event FROM %i WHERE member_id = %d AND emailed = 'digest' ORDER BY id LIMIT 100", $table, (int) $member['id'] ), ARRAY_A );
 			$prefs->update( (int) $pref['id'], array( 'last_digest_at' => gmdate( 'Y-m-d H:i:s', $now ) ) );
 			if ( ! $rows ) {
 				continue;
@@ -515,7 +513,7 @@ final class Notifier {
 				);
 			}
 			$ids = array_map( 'intval', array_column( $rows, 'id' ) );
-			$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET emailed = 'sent' WHERE id IN (" . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')', $ids ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter
+			$wpdb->query( $wpdb->prepare( "UPDATE %i SET emailed = 'sent' WHERE id IN (" . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')', array_merge( array( $table ), $ids ) ) );
 			/**
 			 * What a digest says, before it is sent (an add-on may add a
 			 * "summary" line above the list).
@@ -606,9 +604,8 @@ final class Notifier {
 				}
 				$last[ $channel ] = gmdate( 'Y-m-d H:i:s', $now );
 				$like             = '%' . $wpdb->esc_like( $channel ) . '%';
-				// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-				$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$table} WHERE member_id = %d AND held LIKE %s ORDER BY id LIMIT 100", (int) $member['id'], $like ), ARRAY_A );
-				$rows = array_values( array_filter( $rows, static fn( array $row ): bool => in_array( $channel, explode( ',', (string) $row['held'] ), true ) ) );
+				$rows             = (array) $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM %i WHERE member_id = %d AND held LIKE %s ORDER BY id LIMIT 100', $table, (int) $member['id'], $like ), ARRAY_A );
+				$rows             = array_values( array_filter( $rows, static fn( array $row ): bool => in_array( $channel, explode( ',', (string) $row['held'] ), true ) ) );
 				if ( ! $rows ) {
 					continue;
 				}
@@ -744,9 +741,8 @@ final class Notifier {
 	public function counts( Actor $actor ): array {
 		global $wpdb;
 		$table = $this->plugin->entities()->get( 'notifications' )->table();
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT tab, COUNT(*) AS c FROM {$table} WHERE member_id = %d AND archived = 0 AND read_at IS NULL AND (snoozed_until IS NULL OR snoozed_until <= %s OR emailed <> 'no') AND (hidden_until IS NULL OR hidden_until <= %s) GROUP BY tab", $actor->member_id, gmdate( 'Y-m-d H:i:s' ), gmdate( 'Y-m-d H:i:s' ) ), ARRAY_A );
-		$out  = array( 'all' => 0 );
+		$rows  = (array) $wpdb->get_results( $wpdb->prepare( "SELECT tab, COUNT(*) AS c FROM %i WHERE member_id = %d AND archived = 0 AND read_at IS NULL AND (snoozed_until IS NULL OR snoozed_until <= %s OR emailed <> 'no') AND (hidden_until IS NULL OR hidden_until <= %s) GROUP BY tab", $table, $actor->member_id, gmdate( 'Y-m-d H:i:s' ), gmdate( 'Y-m-d H:i:s' ) ), ARRAY_A );
+		$out   = array( 'all' => 0 );
 		foreach ( $rows as $row ) {
 			$tab = (string) $row['tab'];
 			// Counted into the two tabs a client has (F-0314).
@@ -802,7 +798,7 @@ final class Notifier {
 			$where .= ' AND uid IN (' . implode( ',', array_fill( 0, count( $uids ), '%s' ) ) . ')';
 			$args   = array_merge( $args, $uids );
 		}
-		$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET " . implode( ', ', $set ) . " WHERE {$where}", $args ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
+		$wpdb->query( $wpdb->prepare( 'UPDATE %i SET ' . implode( ', ', $set ) . " WHERE {$where}", array_merge( array( $table ), $args ) ) ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 		return $this->counts( $actor );
 	}
 
@@ -964,8 +960,7 @@ final class Notifier {
 		}
 		global $wpdb;
 		$table = $this->plugin->entities()->get( 'notifications' )->table();
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$table} WHERE member_id = %d AND held IS NOT NULL AND held <> ''", (int) $member['id'] ), ARRAY_A );
+		$rows  = (array) $wpdb->get_results( $wpdb->prepare( "SELECT * FROM %i WHERE member_id = %d AND held IS NOT NULL AND held <> ''", $table, (int) $member['id'] ), ARRAY_A );
 		foreach ( $rows as $one ) {
 			$held = explode( ',', (string) $one['held'] );
 			$go   = array_intersect( $held, $released );

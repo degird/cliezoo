@@ -17,7 +17,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Atomic sequences with prefix, padding, next number, date tokens
  * ({YYYY}, {YY}, {MM}) and an optional yearly reset (cliezoo.md §4.4).
  *
- * phpcs:disable WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+ * phpcs:disable WordPress.DB.DirectDatabaseQuery
  * Table name from code; values are placeholders.
  */
 final class Numbering {
@@ -74,12 +74,13 @@ final class Numbering {
 	 */
 	public function get( string $series ): array {
 		global $wpdb;
-		$row = $wpdb->get_row( $wpdb->prepare( "SELECT series, prefix, pattern, next_value, yearly_reset, period FROM {$this->table()} WHERE series = %s", $series ), ARRAY_A );
+		$row = $wpdb->get_row( $wpdb->prepare( 'SELECT series, prefix, pattern, next_value, yearly_reset, period FROM %i WHERE series = %s', $this->table(), $series ), ARRAY_A );
 		if ( ! $row ) {
 			$now = gmdate( 'Y-m-d H:i:s' );
 			$wpdb->query(
 				$wpdb->prepare(
-					"INSERT IGNORE INTO {$this->table()} (series, prefix, pattern, next_value, yearly_reset, period, created_at, updated_at) VALUES (%s, %s, %s, 1, 0, '', %s, %s)",
+					"INSERT IGNORE INTO %i (series, prefix, pattern, next_value, yearly_reset, period, created_at, updated_at) VALUES (%s, %s, %s, 1, 0, '', %s, %s)",
+					$this->table(),
 					$series,
 					self::DEFAULTS[ $series ] ?? $series . '-',
 					'{PREFIX}{#####}',
@@ -87,7 +88,7 @@ final class Numbering {
 					$now
 				)
 			);
-			$row = $wpdb->get_row( $wpdb->prepare( "SELECT series, prefix, pattern, next_value, yearly_reset, period FROM {$this->table()} WHERE series = %s", $series ), ARRAY_A );
+			$row = $wpdb->get_row( $wpdb->prepare( 'SELECT series, prefix, pattern, next_value, yearly_reset, period FROM %i WHERE series = %s', $this->table(), $series ), ARRAY_A );
 		}
 		return array(
 			'series'       => (string) $row['series'],
@@ -174,9 +175,9 @@ final class Numbering {
 		// first of the new year is a number already on a record.
 		if ( $config['yearly_reset'] && $config['period'] !== $period && self::has_year( (string) $config['pattern'] ) ) {
 			// Only the first request of the new year resets (guarded by the period value).
-			$wpdb->query( $wpdb->prepare( "UPDATE {$this->table()} SET next_value = 1, period = %s WHERE series = %s AND period <> %s", $period, $series, $period ) );
+			$wpdb->query( $wpdb->prepare( 'UPDATE %i SET next_value = 1, period = %s WHERE series = %s AND period <> %s', $this->table(), $period, $series, $period ) );
 		}
-		$wpdb->query( $wpdb->prepare( "UPDATE {$this->table()} SET next_value = LAST_INSERT_ID(next_value + 1) WHERE series = %s", $series ) );
+		$wpdb->query( $wpdb->prepare( 'UPDATE %i SET next_value = LAST_INSERT_ID(next_value + 1) WHERE series = %s', $this->table(), $series ) );
 		$value = (int) $wpdb->get_var( 'SELECT LAST_INSERT_ID()' ) - 1;
 		return $this->format( $config, $value, $now );
 	}
@@ -283,8 +284,7 @@ final class Numbering {
 		$prefix = $this->format( $config, 0 );
 		$prefix = rtrim( $prefix, '0' );
 		$like   = $wpdb->esc_like( $prefix ) . '%';
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-		$max = $wpdb->get_var( $wpdb->prepare( "SELECT MAX(CAST(SUBSTRING(number, %d) AS UNSIGNED)) FROM {$table} WHERE number LIKE %s", strlen( $prefix ) + 1, $like ) );
+		$max    = $wpdb->get_var( $wpdb->prepare( 'SELECT MAX(CAST(SUBSTRING(number, %d) AS UNSIGNED)) FROM %i WHERE number LIKE %s', strlen( $prefix ) + 1, $table, $like ) );
 		if ( null !== $max && (int) $max >= $config['next_value'] ) {
 			$wpdb->update( $this->table(), array( 'next_value' => (int) $max + 1 ), array( 'series' => $series ) );
 		}

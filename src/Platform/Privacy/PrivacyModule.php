@@ -142,10 +142,10 @@ final class PrivacyModule extends BaseModule {
 		}
 		global $wpdb;
 		$table = $plugin->entities()->get( 'clients' )->table();
-		return (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter
+		return (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Cliezoo's own tables.
 			$wpdb->prepare(
-				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name from the entity registry.
-				"SELECT * FROM {$table} WHERE LOWER(email) = %s LIMIT 50",
+				'SELECT * FROM %i WHERE LOWER(email) = %s LIMIT 50',
+				$table,
 				$email
 			),
 			ARRAY_A
@@ -207,8 +207,8 @@ final class PrivacyModule extends BaseModule {
 		if ( '' !== $email && $plugin->entities()->has( 'leads' ) ) {
 			global $wpdb;
 			$table = $plugin->entities()->get( 'leads' )->table();
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table name from the entity registry.
-			$leads = (array) $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$table} WHERE LOWER(email) = %s LIMIT 50", $email ), ARRAY_A );
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Cliezoo's own tables.
+			$leads = (array) $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM %i WHERE LOWER(email) = %s LIMIT 50', $table, $email ), ARRAY_A );
 			foreach ( $leads as $lead ) {
 				$data = array();
 				foreach ( array(
@@ -336,12 +336,12 @@ final class PrivacyModule extends BaseModule {
 		if ( '' !== $email && $plugin->entities()->has( 'leads' ) ) {
 			global $wpdb;
 			$table = $plugin->entities()->get( 'leads' )->table();
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table name from the entity registry.
-			$ids     = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$table} WHERE LOWER(email) = %s", $email ) ) );
-			$removed = (int) $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Cliezoo's own tables.
+			$ids     = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( 'SELECT id FROM %i WHERE LOWER(email) = %s', $table, $email ) ) );
+			$removed = (int) $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Cliezoo's own tables.
 				$wpdb->prepare(
-					// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name from the entity registry.
-					"UPDATE {$table} SET name = %s, email = NULL, phone = NULL, business_name = NULL, website = NULL, notes = NULL, updated_at = %s WHERE LOWER(email) = %s",
+					'UPDATE %i SET name = %s, email = NULL, phone = NULL, business_name = NULL, website = NULL, notes = NULL, updated_at = %s WHERE LOWER(email) = %s',
+					$table,
 					__( 'Removed at their request', 'cliezoo' ),
 					gmdate( 'Y-m-d H:i:s' ),
 					$email
@@ -540,7 +540,7 @@ final class PrivacyModule extends BaseModule {
 		$member   = $this->member( $email );
 
 		$log     = $this->plugin()->entities()->get( 'email_log' )->table();
-		$deleted = (int) $wpdb->query( $wpdb->prepare( "DELETE FROM {$log} WHERE to_email = %s LIMIT %d", $email, self::PAGE ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table name from code.
+		$deleted = (int) $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE to_email = %s LIMIT %d', $log, $email, self::PAGE ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 		$removed = $deleted > 0;
 		$done    = $deleted < self::PAGE;
 
@@ -550,7 +550,7 @@ final class PrivacyModule extends BaseModule {
 				$removed = delete_user_meta( $user_id, $key ) || $removed;
 			}
 			$tokens  = $this->plugin()->entities()->get( 'auth_tokens' )->table();
-			$removed = (int) $wpdb->query( $wpdb->prepare( "DELETE FROM {$tokens} WHERE user_id = %d", $user_id ) ) > 0 || $removed; // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table name from code.
+			$removed = (int) $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE user_id = %d', $tokens, $user_id ) ) > 0 || $removed; // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 
 			if ( 'active' === $member['status'] ) {
 				$retained   = true;
@@ -589,7 +589,7 @@ final class PrivacyModule extends BaseModule {
 	private function sign_ins( int $user_id ): array {
 		global $wpdb;
 		$table = $this->plugin()->entities()->get( 'audit_log' )->table();
-		return (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, event, ip, user_agent, created_at FROM {$table} WHERE user_id = %d AND event IN ('login','login_failed','logout') ORDER BY id DESC LIMIT 500", $user_id ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table name from code.
+		return (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, event, ip, user_agent, created_at FROM %i WHERE user_id = %d AND event IN ('login','login_failed','logout') ORDER BY id DESC LIMIT 500", $table, $user_id ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 	}
 
 	/**
@@ -602,7 +602,7 @@ final class PrivacyModule extends BaseModule {
 	private function emails( string $email, int $page ): array {
 		global $wpdb;
 		$table = $this->plugin()->entities()->get( 'email_log' )->table();
-		return (array) $wpdb->get_results( $wpdb->prepare( "SELECT uid, subject, status, sent_at, created_at FROM {$table} WHERE to_email = %s ORDER BY id ASC LIMIT %d OFFSET %d", $email, self::PAGE, ( $page - 1 ) * self::PAGE ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table name from code.
+		return (array) $wpdb->get_results( $wpdb->prepare( 'SELECT uid, subject, status, sent_at, created_at FROM %i WHERE to_email = %s ORDER BY id ASC LIMIT %d OFFSET %d', $table, $email, self::PAGE, ( $page - 1 ) * self::PAGE ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 	}
 
 	/**

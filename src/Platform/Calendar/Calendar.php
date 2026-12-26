@@ -483,9 +483,10 @@ final class Calendar {
 			return array();
 		}
 		$table = $this->plugin->entities()->get( 'reminders' )->table();
-		$rows  = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery,PluginCheck.Security.DirectDB.UnescapedDBParameter -- One person's own reminders in a range.
+		$rows  = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 			$wpdb->prepare(
-				"SELECT * FROM {$table} WHERE member_id = %d AND rule_id IS NULL AND status IN ('pending','paused') AND due_at >= %s AND due_at <= %s ORDER BY due_at LIMIT %d", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name from the entity definition.
+				"SELECT * FROM %i WHERE member_id = %d AND rule_id IS NULL AND status IN ('pending','paused') AND due_at >= %s AND due_at <= %s ORDER BY due_at LIMIT %d",
+				$table,
 				$actor->member_id,
 				get_gmt_from_date( $from . ' 00:00:00' ),
 				get_gmt_from_date( $to . ' 23:59:59' ),
@@ -613,11 +614,15 @@ final class Calendar {
 			$args    = array_merge( $args, (array) $scope[1] );
 		}
 
-		$sql = "SELECT * FROM {$table} t WHERE " . implode( ' AND ', $where )
-			. " ORDER BY t.{$column} ASC LIMIT " . (int) self::PER_LAYER;
-
-		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The table name and columns come from the entity registry; every value is prepared.
-		$rows = (array) $wpdb->get_results( $args ? $wpdb->prepare( $sql, $args ) : $sql, ARRAY_A );
+		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+		$rows = (array) $wpdb->get_results(
+			$wpdb->prepare( // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+				'SELECT * FROM %i t WHERE ' . implode( ' AND ', $where ) // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+				. ' ORDER BY t.%i ASC LIMIT %d',
+				array_merge( array( $table ), $args, array( $column, self::PER_LAYER ) )
+			),
+			ARRAY_A
+		);
 
 		$out = array();
 		foreach ( $rows as $row ) {

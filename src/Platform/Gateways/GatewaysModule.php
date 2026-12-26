@@ -19,7 +19,7 @@ use Cliezoo\Platform\Gateways\Drivers\Manual;
 use Cliezoo\Platform\Gateways\Drivers\PayPal;
 use Cliezoo\Platform\Gateways\Drivers\PayPalEmail;
 use Cliezoo\Platform\Gateways\Drivers\Razorpay;
-use Cliezoo\Platform\Gateways\Drivers\Stripe;
+use Cliezoo\Platform\Gateways\Drivers\StripeCheckout;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -104,8 +104,8 @@ final class GatewaysModule extends BaseModule {
 				global $wpdb;
 				$payments = cliezoo()->service( 'payments' )->entity()->table();
 				$attempts = cliezoo()->service( 'payment_attempts' )->entity()->table();
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table names from the entity registry; no input.
-				$wpdb->query( "UPDATE {$payments} p INNER JOIN {$attempts} a ON a.reference = p.reference SET p.their_ref = a.their_ref WHERE p.method = 'gateway' AND p.reference <> '' AND ( p.their_ref IS NULL OR p.their_ref = '' ) AND a.their_ref <> ''" );
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Cliezoo's own tables.
+				$wpdb->query( $wpdb->prepare( "UPDATE %i p INNER JOIN %i a ON a.reference = p.reference SET p.their_ref = a.their_ref WHERE p.method = 'gateway' AND p.reference <> '' AND ( p.their_ref IS NULL OR p.their_ref = '' ) AND a.their_ref <> ''", $payments, $attempts ) );
 			},
 		);
 	}
@@ -388,7 +388,7 @@ final class GatewaysModule extends BaseModule {
 			static function (): GatewayRegistry {
 				$registry = new GatewayRegistry();
 				$registry->add( new Manual() );
-				$registry->add( new Stripe() );
+				$registry->add( new StripeCheckout() );
 				$registry->add( new PayPal() );
 				$registry->add( new PayPalEmail() );
 				$registry->add( new Razorpay() );

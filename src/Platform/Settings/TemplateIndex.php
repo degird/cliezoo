@@ -228,9 +228,10 @@ final class TemplateIndex {
 		global $wpdb;
 		$table = $this->plugin->entities()->get( 'templates' )->table();
 		$like  = '%' . $wpdb->esc_like( $query ) . '%';
-		$rows  = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Read across one small table; the name comes from code.
+		$rows  = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Cliezoo's own tables.
 			$wpdb->prepare(
-				"SELECT uid, name, description, updated_at, created_at FROM {$table} WHERE type = %s AND deleted_at IS NULL AND (%s = '' OR name LIKE %s OR description LIKE %s) ORDER BY name LIMIT %d", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- The table name comes from the entity registry.
+				"SELECT uid, name, description, updated_at, created_at FROM %i WHERE type = %s AND deleted_at IS NULL AND (%s = '' OR name LIKE %s OR description LIKE %s) ORDER BY name LIMIT %d",
+				$table,
 				$kind,
 				$query,
 				$like,

@@ -149,8 +149,8 @@ final class Context {
 			$args[] = (int) $actor->member_id;
 		}
 		$args[] = max( 1, $most );
-		$rows   = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery,PluginCheck.Security.DirectDB.UnescapedDBParameter -- One record's latest comments.
-			$wpdb->prepare( "SELECT created_by, created_at, body, internal FROM {$table} WHERE {$where} ORDER BY id DESC LIMIT %d", $args ), // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table and condition from code.
+		$rows   = (array) $wpdb->get_results( // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+			$wpdb->prepare( "SELECT created_by, created_at, body, internal FROM %i WHERE {$where} ORDER BY id DESC LIMIT %d", array_merge( array( $table ), $args ) ), // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 			ARRAY_A
 		);
 		if ( ! $rows ) {

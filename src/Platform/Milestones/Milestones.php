@@ -137,14 +137,16 @@ final class Milestones {
 		$entity  = $this->plugin->entities()->get( 'tasks' );
 		$service = $this->plugin->service( 'tasks' );
 		$table   = $entity->table();
-		$sql     = $wpdb->prepare(
-			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name from the entity definition; every value is a placeholder.
-			"SELECT * FROM {$table} WHERE milestone_id = %d AND deleted_at IS NULL AND archived_at IS NULL AND parent_id IS NULL ORDER BY due_date IS NULL, due_date, id LIMIT %d",
-			$milestone_id,
-			self::CARDS
-		);
-		$rows = array();
-		foreach ( (array) $wpdb->get_results( $sql, ARRAY_A ) as $row ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Prepared above.
+		$rows    = array();
+		foreach ( (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				'SELECT * FROM %i WHERE milestone_id = %d AND deleted_at IS NULL AND archived_at IS NULL AND parent_id IS NULL ORDER BY due_date IS NULL, due_date, id LIMIT %d',
+				$table,
+				$milestone_id,
+				self::CARDS
+			),
+			ARRAY_A
+		) as $row ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 			if ( $this->plugin->policy()->can( $actor, Policy::VIEW, $entity, $row ) ) {
 				$rows[ (int) $row['id'] ] = $row;
 			}
@@ -181,18 +183,14 @@ final class Milestones {
 		}
 		$entity = $this->plugin->entities()->get( 'tasks' );
 		$table  = $entity->table();
-		$in     = implode( ',', $ids );
 		$scope  = $this->plugin->policy()->scope( $actor, $entity );
-		$where  = 't.milestone_id IN (' . $in . ') AND t.deleted_at IS NULL AND t.archived_at IS NULL AND t.parent_id IS NULL';
-		$args   = array();
+		$where  = 't.milestone_id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ') AND t.deleted_at IS NULL AND t.archived_at IS NULL AND t.parent_id IS NULL';
+		$args   = array_merge( array( $table ), $ids );
 		if ( null !== $scope ) {
 			$where .= ' AND ( ' . $scope[0] . ' )';
-			$args   = $scope[1];
+			$args   = array_merge( $args, $scope[1] );
 		}
-		$sql  = "SELECT t.milestone_id AS phase, COUNT(*) AS total, SUM( t.completed_at IS NOT NULL ) AS done FROM {$table} t WHERE {$where} GROUP BY t.milestone_id"; // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name from the entity definition; ids are cast to int; the scope carries its own placeholders.
-		$rows = $args
-			? (array) $wpdb->get_results( $wpdb->prepare( $sql, $args ), ARRAY_A ) // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Placeholders come from the Policy scope.
-			: (array) $wpdb->get_results( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- No values to bind.
+		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT t.milestone_id AS phase, COUNT(*) AS total, SUM( t.completed_at IS NOT NULL ) AS done FROM %i t WHERE {$where} GROUP BY t.milestone_id", $args ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 		$out  = array();
 		foreach ( $rows as $row ) {
 			$total                      = (int) $row['total'];
@@ -726,19 +724,22 @@ final class Milestones {
 	 */
 	public function for_project( array $summary, array $project, Actor $actor ): array {
 		global $wpdb;
-		$table = $this->plugin->entities()->get( 'milestones' )->table();
-		$join  = $this->plugin->entities()->get( 'milestone_projects' )->table();
-		$sql   = $wpdb->prepare(
-			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table names from the entity definitions; every value is a placeholder.
-			"SELECT m.* FROM {$table} m WHERE m.deleted_at IS NULL AND m.archived_at IS NULL AND ( m.project_id = %d OR EXISTS ( SELECT 1 FROM {$join} j WHERE j.milestone_id = m.id AND j.project_id = %d ) ) ORDER BY m.due_date IS NULL, m.due_date, m.id LIMIT %d",
-			(int) $project['id'],
-			(int) $project['id'],
-			self::PHASES
-		);
+		$table  = $this->plugin->entities()->get( 'milestones' )->table();
+		$join   = $this->plugin->entities()->get( 'milestone_projects' )->table();
 		$entity = $this->plugin->entities()->get( 'milestones' );
 		$out    = array();
 		$rows   = array();
-		foreach ( (array) $wpdb->get_results( $sql, ARRAY_A ) as $row ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Prepared above.
+		foreach ( (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				'SELECT m.* FROM %i m WHERE m.deleted_at IS NULL AND m.archived_at IS NULL AND ( m.project_id = %d OR EXISTS ( SELECT 1 FROM %i j WHERE j.milestone_id = m.id AND j.project_id = %d ) ) ORDER BY m.due_date IS NULL, m.due_date, m.id LIMIT %d',
+				$table,
+				(int) $project['id'],
+				$join,
+				(int) $project['id'],
+				self::PHASES
+			),
+			ARRAY_A
+		) as $row ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 			if ( ! $this->plugin->policy()->can( $actor, Policy::VIEW, $entity, $row ) ) {
 				continue;
 			}

@@ -123,21 +123,23 @@ final class InvoiceActions {
 						$where = null === $scope ? '1=1' : (string) $scope[0];
 						$args  = null === $scope ? array() : (array) $scope[1];
 
-						$sql = 'SELECT COUNT(DISTINCT t.client_id) AS clients,'
-							. ' SUM(CASE WHEN t.sent_at IS NOT NULL THEN 1 ELSE 0 END) AS sent,'
-							. ' SUM(CASE WHEN t.issue_date >= %s THEN 1 ELSE 0 END) AS this_month,'
-							. ' SUM(CASE WHEN t.issue_date >= %s THEN t.total ELSE 0 END) AS value,'
-							. ' COALESCE(SUM(t.due_total),0) AS outstanding,'
-							// What of it is late, by the studio's day, for the list's
-							// header (F-0234).
-							. ' COALESCE(SUM(CASE WHEN t.due_date IS NOT NULL AND t.due_date < %s THEN t.due_total ELSE 0 END),0) AS late,'
-							. ' t.currency AS currency'
-							. " FROM {$table} t WHERE {$where} AND t.finalized_at IS NOT NULL"
-							. " AND t.deleted_at IS NULL AND t.status NOT IN ('void','uncollectible')"
-							. ' GROUP BY t.currency ORDER BY outstanding DESC LIMIT 5';
-
-						// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The table and the scope come from the entity definitions; every value is a placeholder.
-						$rows = $wpdb->get_results( $wpdb->prepare( $sql, array_merge( array( $month, $month, current_time( 'Y-m-d' ) ), $args ) ), ARRAY_A );
+						// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+						$rows = $wpdb->get_results(
+							$wpdb->prepare( // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+								'SELECT COUNT(DISTINCT t.client_id) AS clients,'
+								. ' SUM(CASE WHEN t.sent_at IS NOT NULL THEN 1 ELSE 0 END) AS sent,'
+								. ' SUM(CASE WHEN t.issue_date >= %s THEN 1 ELSE 0 END) AS this_month,'
+								. ' SUM(CASE WHEN t.issue_date >= %s THEN t.total ELSE 0 END) AS value,'
+								. ' COALESCE(SUM(t.due_total),0) AS outstanding,'
+								. ' COALESCE(SUM(CASE WHEN t.due_date IS NOT NULL AND t.due_date < %s THEN t.due_total ELSE 0 END),0) AS late,'
+								. ' t.currency AS currency'
+								. " FROM %i t WHERE {$where} AND t.finalized_at IS NOT NULL" // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+								. " AND t.deleted_at IS NULL AND t.status NOT IN ('void','uncollectible')"
+								. ' GROUP BY t.currency ORDER BY outstanding DESC LIMIT 5',
+								array_merge( array( $month, $month, current_time( 'Y-m-d' ), $table ), $args )
+							),
+							ARRAY_A
+						);
 
 						$out = array();
 						foreach ( (array) $rows as $row ) {

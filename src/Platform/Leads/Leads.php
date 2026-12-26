@@ -153,10 +153,10 @@ final class Leads {
 		// returned whole, whoever asked (G-0535).
 		global $wpdb;
 		$table = $entity->table();
-		$rows  = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter
+		$rows  = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Cliezoo's own tables.
 			$wpdb->prepare(
-				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name from the entity registry.
-				"SELECT * FROM {$table} WHERE deleted_at IS NULL AND ( LOWER(email) = %s OR LOWER(email) LIKE %s ) ORDER BY id DESC LIMIT %d",
+				'SELECT * FROM %i WHERE deleted_at IS NULL AND ( LOWER(email) = %s OR LOWER(email) LIKE %s ) ORDER BY id DESC LIMIT %d',
+				$table,
 				$email,
 				'%@' . $wpdb->esc_like( $domain ),
 				self::MOST
@@ -479,8 +479,8 @@ final class Leads {
 					continue;
 				}
 				$table = $entity->table();
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column come from the entity definitions; both values are placeholders.
-				$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET {$column} = %d WHERE {$column} = %d", $to, $from ) );
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+				$wpdb->query( $wpdb->prepare( 'UPDATE %i SET %i = %d WHERE %i = %d', $table, $column, $to, $column, $from ) );
 			}
 		}
 		// And the history. Notes, to-dos, comments and the activity trail
@@ -505,8 +505,8 @@ final class Leads {
 				continue;
 			}
 			$table = $entity->table();
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The table comes from the entity definitions; every value is a placeholder.
-			$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET object_id = %d WHERE object_type = %s AND object_id = %d", $to, 'leads', $from ) );
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->query( $wpdb->prepare( 'UPDATE %i SET object_id = %d WHERE object_type = %s AND object_id = %d', $table, $to, 'leads', $from ) );
 		}
 	}
 
@@ -611,15 +611,20 @@ final class Leads {
 		global $wpdb;
 		$table = $entity->table();
 		$since = gmdate( 'Y-m-d H:i:s', time() - $days * DAY_IN_SECONDS );
-		$sql   = 'SELECT t.uid, t.name, t.last_touch_at, t.created_at'
-			. " FROM {$table} t WHERE {$where} AND t.deleted_at IS NULL"
-			. ' AND t.client_id IS NULL'
-			. " AND ( t.status IS NULL OR t.status NOT IN ('won','lost','unqualified') )"
-			. ' AND COALESCE(t.last_touch_at, t.created_at) < %s'
-			. ' ORDER BY COALESCE(t.last_touch_at, t.created_at) ASC LIMIT 25';
 
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The table and the scope come from the entity definitions; every value is a placeholder.
-		$rows = (array) $wpdb->get_results( $wpdb->prepare( $sql, array_merge( $args, array( $since ) ) ), ARRAY_A );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+		$rows = (array) $wpdb->get_results(
+			$wpdb->prepare( // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+				'SELECT t.uid, t.name, t.last_touch_at, t.created_at'
+				. " FROM %i t WHERE {$where} AND t.deleted_at IS NULL" // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+				. ' AND t.client_id IS NULL'
+				. " AND ( t.status IS NULL OR t.status NOT IN ('won','lost','unqualified') )"
+				. ' AND COALESCE(t.last_touch_at, t.created_at) < %s'
+				. ' ORDER BY COALESCE(t.last_touch_at, t.created_at) ASC LIMIT 25',
+				array_merge( array( $table ), $args, array( $since ) )
+			),
+			ARRAY_A
+		);
 
 		$now = time();
 		$out = array();

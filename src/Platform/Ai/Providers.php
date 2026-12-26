@@ -682,8 +682,8 @@ final class Providers {
 		// The studio's month, from its first midnight, as a UTC stamp to
 		// compare with created_at: the UTC month began hours off (G-0395).
 		$since = get_gmt_from_date( current_time( 'Y-m-01' ) . ' 00:00:00' );
-		$rows  = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery,PluginCheck.Security.DirectDB.UnescapedDBParameter -- A small aggregate over this month.
-			$wpdb->prepare( "SELECT provider, COUNT(*) AS requests, SUM(input_tokens + output_tokens) AS tokens, SUM(cost) AS cost, MAX(estimated) AS estimated FROM {$table} WHERE created_at >= %s AND provider <> '' GROUP BY provider", $since ), // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table from code.
+		$rows  = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare( "SELECT provider, COUNT(*) AS requests, SUM(input_tokens + output_tokens) AS tokens, SUM(cost) AS cost, MAX(estimated) AS estimated FROM %i WHERE created_at >= %s AND provider <> '' GROUP BY provider", $table, $since ),
 			ARRAY_A
 		);
 		$out   = array();

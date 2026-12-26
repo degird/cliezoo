@@ -34,7 +34,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * sends due ones every minute. Times are stored in UTC and calculated in the
  * record's recipient time zone with DST-aware DateTime (§31.2).
  *
- * phpcs:disable WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+ * phpcs:disable WordPress.DB.DirectDatabaseQuery
  */
 final class Reminders {
 
@@ -647,12 +647,10 @@ final class Reminders {
 		// Only what is still to be planned: a paused one stays paused, and
 		// one changed by hand stays as it was set.
 		if ( $keep_edited ) {
-			// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-			$wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE object_type = %s AND object_id = %d AND rule_id IS NOT NULL AND status = 'pending' AND ( edited IS NULL OR edited = 0 )", $type, $id ) );
+			$wpdb->query( $wpdb->prepare( "DELETE FROM %i WHERE object_type = %s AND object_id = %d AND rule_id IS NOT NULL AND status = 'pending' AND ( edited IS NULL OR edited = 0 )", $table, $type, $id ) );
 			return;
 		}
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-		$wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE object_type = %s AND object_id = %d AND rule_id IS NOT NULL AND status = 'pending'", $type, $id ) );
+		$wpdb->query( $wpdb->prepare( "DELETE FROM %i WHERE object_type = %s AND object_id = %d AND rule_id IS NOT NULL AND status = 'pending'", $table, $type, $id ) );
 	}
 
 	/**
@@ -665,8 +663,7 @@ final class Reminders {
 	public function cancel_for( string $type, int $id ): void {
 		global $wpdb;
 		$table = $this->plugin->entities()->get( 'reminders' )->table();
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-		$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET status = 'cancelled' WHERE object_type = %s AND object_id = %d AND status IN ('pending','paused')", $type, $id ) );
+		$wpdb->query( $wpdb->prepare( "UPDATE %i SET status = 'cancelled' WHERE object_type = %s AND object_id = %d AND status IN ('pending','paused')", $table, $type, $id ) );
 	}
 
 	/**
@@ -679,9 +676,8 @@ final class Reminders {
 		global $wpdb;
 		$now   = $now ?? time();
 		$table = $this->plugin->entities()->get( 'reminders' )->table();
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-		$ids  = $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$table} WHERE status = 'pending' AND due_at <= %s ORDER BY due_at LIMIT %d", gmdate( 'Y-m-d H:i:s', $now ), self::BATCH ) );
-		$sent = 0;
+		$ids   = $wpdb->get_col( $wpdb->prepare( "SELECT id FROM %i WHERE status = 'pending' AND due_at <= %s ORDER BY due_at LIMIT %d", $table, gmdate( 'Y-m-d H:i:s', $now ), self::BATCH ) );
+		$sent  = 0;
 		foreach ( (array) $ids as $id ) {
 			$sent += $this->deliver( (int) $id, $now ) ? 1 : 0;
 		}
@@ -1150,7 +1146,7 @@ final class Reminders {
 		}
 		$entity = $this->plugin->entities()->get( $type );
 		$where  = $entity->soft_delete ? ' AND deleted_at IS NULL AND archived_at IS NULL' : '';
-		$ids    = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$entity->table()} WHERE id > %d{$where} ORDER BY id LIMIT 200", (int) ( $args['after'] ?? 0 ) ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter
+		$ids    = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT id FROM %i WHERE id > %d{$where} ORDER BY id LIMIT 200", $entity->table(), (int) ( $args['after'] ?? 0 ) ) ) ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 		foreach ( $this->plugin->service( $type )->repository()->find_many( $ids ) as $row ) {
 			$this->plan( $type, $row );
 		}

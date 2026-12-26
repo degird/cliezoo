@@ -735,7 +735,7 @@ final class BoardsModule extends BaseModule {
 					// brought back sat in no column and could not be changed.
 					global $wpdb;
 					$tasks = $plugin->entities()->get( 'tasks' )->table();
-					$left  = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$tasks} WHERE list_id = %d", (int) $row['id'] ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table from the entity definition.
+					$left  = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i WHERE list_id = %d', $tasks, (int) $row['id'] ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 					if ( $left > 0 ) {
 						$other = array_values(
 							array_filter(
@@ -746,7 +746,7 @@ final class BoardsModule extends BaseModule {
 						if ( ! $other ) {
 							return __( 'Archived cards are kept in this list, and the board has no other list for them. Add one first.', 'cliezoo' );
 						}
-						$wpdb->query( $wpdb->prepare( "UPDATE {$tasks} SET list_id = %d WHERE list_id = %d", (int) $other[0]['id'], (int) $row['id'] ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table from the entity definition.
+						$wpdb->query( $wpdb->prepare( 'UPDATE %i SET list_id = %d WHERE list_id = %d', $tasks, (int) $other[0]['id'], (int) $row['id'] ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 					}
 					return $allowed;
 				}

@@ -26,7 +26,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Exception messages are returned as JSON by the REST layer and never printed as HTML.
-// phpcs:disable WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Tables and fragments come from code; every value is a placeholder.
+// phpcs:disable WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 
 /**
  * The thread side of a conversation. The message side is {@see Messages}.
@@ -347,8 +347,7 @@ final class Conversations {
 		if ( $read ) {
 			$this->place( (int) $row['id'], $actor->member_id, $this->now_read() );
 			$table = $this->plugin->entities()->get( 'notifications' )->table();
-			// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-			$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET read_at = %s WHERE member_id = %d AND object_type = 'conversations' AND object_id = %d AND read_at IS NULL", gmdate( 'Y-m-d H:i:s' ), $actor->member_id, (int) $row['id'] ) );
+			$wpdb->query( $wpdb->prepare( "UPDATE %i SET read_at = %s WHERE member_id = %d AND object_type = 'conversations' AND object_id = %d AND read_at IS NULL", $table, gmdate( 'Y-m-d H:i:s' ), $actor->member_id, (int) $row['id'] ) );
 		} else {
 			$last = $this->last_seen_time( $actor, (int) $row['id'] );
 			$this->place( (int) $row['id'], $actor->member_id, array( 'read_at' => $last ? gmdate( 'Y-m-d H:i:s', (int) strtotime( $last . ' UTC' ) - 1 ) : null ) );
@@ -367,9 +366,7 @@ final class Conversations {
 	private function last_seen_time( Actor $actor, int $conversation_id ): ?string {
 		global $wpdb;
 		$comments = $this->plugin->entities()->get( 'comments' )->table();
-		$hidden   = $actor->is_client() ? ' AND internal = 0' : '';
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-		$value = $wpdb->get_var( $wpdb->prepare( "SELECT MAX(created_at) FROM {$comments} WHERE object_type = 'conversations' AND object_id = %d AND deleted_at IS NULL AND send_at IS NULL AND created_by <> %d{$hidden}", $conversation_id, $actor->member_id ) );
+		$value    = $wpdb->get_var( $wpdb->prepare( "SELECT MAX(created_at) FROM %i WHERE object_type = 'conversations' AND object_id = %d AND deleted_at IS NULL AND send_at IS NULL AND created_by <> %d AND ( %d = 0 OR internal = 0 )", $comments, $conversation_id, $actor->member_id, $actor->is_client() ? 1 : 0 ) );
 		return null === $value ? null : (string) $value;
 	}
 
@@ -470,15 +467,11 @@ final class Conversations {
 		if ( ! $ids || ! $actor->member_id ) {
 			return array();
 		}
-		$in                      = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
 		$comments                = $this->plugin->entities()->get( 'comments' )->table();
 		$people                  = $this->plugin->entities()->get( 'conversation_people' )->table();
-		$hidden                  = $actor->is_client() ? ' AND c.internal = 0' : '';
 		list( $involved, $args ) = $this->involved_sql( $actor, 'x' );
-		// phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- The IN list is built from placeholders.
-		$sql  = "SELECT c.object_id, COUNT(*) AS n FROM {$comments} c JOIN {$this->plugin->entities()->get( 'conversations' )->table()} x ON x.id = c.object_id LEFT JOIN {$people} p ON p.conversation_id = c.object_id AND p.member_id = %d WHERE c.object_type = 'conversations' AND c.object_id IN ({$in}) AND c.deleted_at IS NULL AND c.send_at IS NULL AND c.created_by <> %d{$hidden} AND (p.read_at IS NULL OR c.created_at > p.read_at) AND ({$involved}) GROUP BY c.object_id";
-		$rows = (array) $wpdb->get_results( $wpdb->prepare( $sql, array_merge( array( $actor->member_id ), $ids, array( $actor->member_id ), $args ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Built from placeholders above.
-		$out  = array();
+		$rows                    = (array) $wpdb->get_results( $wpdb->prepare( "SELECT c.object_id, COUNT(*) AS n FROM %i c JOIN %i x ON x.id = c.object_id LEFT JOIN %i p ON p.conversation_id = c.object_id AND p.member_id = %d WHERE c.object_type = 'conversations' AND c.object_id IN (" . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ") AND c.deleted_at IS NULL AND c.send_at IS NULL AND c.created_by <> %d AND ( %d = 0 OR c.internal = 0 ) AND (p.read_at IS NULL OR c.created_at > p.read_at) AND ({$involved}) GROUP BY c.object_id", array_merge( array( $comments, $this->plugin->entities()->get( 'conversations' )->table(), $people, $actor->member_id ), $ids, array( $actor->member_id, $actor->is_client() ? 1 : 0 ), $args ) ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+		$out                     = array();
 		foreach ( $rows as $row ) {
 			$out[ (int) $row['object_id'] ] = (int) $row['n'];
 		}
@@ -623,13 +616,9 @@ final class Conversations {
 			return $out;
 		}
 		$ids      = array_map( static fn( array $row ): int => (int) $row['id'], $rows );
-		$in       = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
 		$comments = $this->plugin->entities()->get( 'comments' )->table();
-		$hidden   = $actor->is_client() ? ' AND internal = 0' : '';
-		// phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- The IN list is built from placeholders.
-		$sql   = "SELECT c.object_id, c.body, c.internal, c.created_by, c.created_at FROM {$comments} c JOIN (SELECT object_id, CAST(SUBSTRING(MAX(CONCAT(DATE_FORMAT(created_at, '%%Y%%m%%d%%H%%i%%s'), LPAD(id, 20, '0'))), 15) AS UNSIGNED) AS last FROM {$comments} WHERE object_type = 'conversations' AND object_id IN ({$in}) AND deleted_at IS NULL AND send_at IS NULL{$hidden} GROUP BY object_id) m ON m.last = c.id";
-		$lasts = array();
-		foreach ( (array) $wpdb->get_results( $wpdb->prepare( $sql, $ids ), ARRAY_A ) as $last ) { // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Built from placeholders above.
+		$lasts    = array();
+		foreach ( (array) $wpdb->get_results( $wpdb->prepare( "SELECT c.object_id, c.body, c.internal, c.created_by, c.created_at FROM %i c JOIN (SELECT object_id, CAST(SUBSTRING(MAX(CONCAT(DATE_FORMAT(created_at, '%%Y%%m%%d%%H%%i%%s'), LPAD(id, 20, '0'))), 15) AS UNSIGNED) AS last FROM %i WHERE object_type = 'conversations' AND object_id IN (" . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ') AND deleted_at IS NULL AND send_at IS NULL AND ( %d = 0 OR internal = 0 ) GROUP BY object_id) m ON m.last = c.id', array_merge( array( $comments, $comments ), $ids, array( $actor->is_client() ? 1 : 0 ) ) ), ARRAY_A ) as $last ) {
 			$lasts[ (int) $last['object_id'] ] = $last;
 		}
 		$names = $this->plugin->service( 'members' )->repository()->refs( array_map( static fn( array $one ): int => (int) $one['created_by'], $lasts ) );
@@ -711,9 +700,8 @@ final class Conversations {
 		global $wpdb;
 		$table = $this->plugin->entities()->get( 'comments' )->table();
 		$in    = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
-		// phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The IN list is built from placeholders.
-		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT DISTINCT object_id, created_by FROM {$table} WHERE object_type = 'conversations' AND object_id IN ({$in}) AND internal = 0 AND deleted_at IS NULL AND send_at IS NULL", $ids ), ARRAY_A );
-		$out  = array();
+		$rows  = (array) $wpdb->get_results( $wpdb->prepare( "SELECT DISTINCT object_id, created_by FROM %i WHERE object_type = 'conversations' AND object_id IN (" . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ') AND internal = 0 AND deleted_at IS NULL AND send_at IS NULL', array_merge( array( $table ), $ids ) ), ARRAY_A );
+		$out   = array();
 		foreach ( $rows as $row ) {
 			$out[ (int) $row['object_id'] ][] = (int) $row['created_by'];
 		}
@@ -733,8 +721,7 @@ final class Conversations {
 		}
 		$table = $this->plugin->entities()->get( 'conversation_people' )->table();
 		$in    = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
-		// phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The IN list is built from placeholders.
-		return (array) $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$table} WHERE conversation_id IN ({$in}) ORDER BY id LIMIT 2000", $ids ), ARRAY_A );
+		return (array) $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM %i WHERE conversation_id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ') ORDER BY id LIMIT 2000', array_merge( array( $table ), $ids ) ), ARRAY_A );
 	}
 
 	/**
@@ -781,8 +768,7 @@ final class Conversations {
 		);
 		global $wpdb;
 		$access = $wpdb->prefix . 'cliezoo_access';
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-		foreach ( (array) $wpdb->get_results( $wpdb->prepare( "SELECT principal_type, principal_id, role FROM {$access} WHERE object_type = 'conversations' AND object_id = %d", (int) $row['id'] ), ARRAY_A ) as $grant ) {
+		foreach ( (array) $wpdb->get_results( $wpdb->prepare( "SELECT principal_type, principal_id, role FROM %i WHERE object_type = 'conversations' AND object_id = %d", $access, (int) $row['id'] ), ARRAY_A ) as $grant ) {
 			$this->plugin->get( AccessService::class )->put( 'conversations', (int) $made['id'], (string) $grant['principal_type'], (int) $grant['principal_id'], (string) $grant['role'], $actor->member_id );
 		}
 		foreach ( $this->people()->where( array( 'conversation_id' => (int) $row['id'] ), 'id', 500 ) as $place ) {

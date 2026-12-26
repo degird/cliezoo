@@ -279,9 +279,11 @@ final class Embeds {
 		// fetch addresses of their choosing.
 		$ids = array_map(
 			'intval',
-			(array) $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery,PluginCheck.Security.DirectDB.UnescapedDBParameter -- A batch job's own query.
+			(array) $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 				$wpdb->prepare(
-					"SELECT f.id FROM {$files} f JOIN {$members} m ON m.id = f.created_by AND m.kind = 'staff' WHERE f.kind = 'link' AND ( f.preview IS NULL OR f.preview = '' ) AND f.deleted_at IS NULL AND f.id > %d ORDER BY f.id LIMIT 50", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Tables from code.
+					"SELECT f.id FROM %i f JOIN %i m ON m.id = f.created_by AND m.kind = 'staff' WHERE f.kind = 'link' AND ( f.preview IS NULL OR f.preview = '' ) AND f.deleted_at IS NULL AND f.id > %d ORDER BY f.id LIMIT 50",
+					$files,
+					$members,
 					$after
 				)
 			)

@@ -9,8 +9,6 @@ declare( strict_types=1 );
 
 namespace Cliezoo\Core;
 
-use Cliezoo\Infrastructure\Jobs\Jobs;
-
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
@@ -28,6 +26,7 @@ final class Installer {
 	 * @return void
 	 */
 	public static function activate( $network_wide = false ): void {
+		$deadline = Plugin::setup_deadline();
 		if ( is_multisite() && $network_wide ) {
 			$sites = get_sites(
 				array(
@@ -36,40 +35,75 @@ final class Installer {
 				)
 			);
 			foreach ( $sites as $site_id ) {
+				if ( null !== $deadline && microtime( true ) >= $deadline ) {
+					// A large network: each site left sets itself up the
+					// first time it is opened (Plugin::maybe_upgrade()).
+					break;
+				}
 				switch_to_blog( (int) $site_id );
-				self::install_site();
+				self::install_site( $deadline );
 				restore_current_blog();
 			}
 			return;
 		}
-		self::install_site();
+		self::install_site( $deadline );
 	}
 
 	/**
 	 * Installs Cliezoo on the current site.
 	 *
-	 * @return void
+	 * @param float|null $deadline When to stop and leave the rest to later requests (null: finish).
+	 * @return array{created: string[], migrated: string[], failed: string[], pending: bool} What was done.
 	 */
-	public static function install_site(): void {
+	public static function install_site( ?float $deadline = null ): array {
 		$plugin = Plugin::instance();
 		$plugin->boot();
-		// Before the migrations, which queue work of their own.
-		Jobs::ensure_tables();
-		$plugin->migrate();
-		update_option( 'cliezoo_version', CLIEZOO_VERSION );
+		// Action Scheduler's tables are made first, inside migrate().
+		$report = $plugin->migrate( $deadline );
 		add_option( 'cliezoo_installed_at', gmdate( 'Y-m-d H:i:s' ), '', false );
 		add_option( 'cliezoo_site_url', home_url(), '', false );
 		self::add_capabilities();
+		update_option( self::PENDING_OPTION, '1', false );
+		if ( empty( $report['failed'] ) && ! $report['pending'] ) {
+			update_option( 'cliezoo_version', CLIEZOO_VERSION );
+			self::installed( $plugin );
+		} else {
+			// Activation still finishes, quietly: the version is left unset so
+			// Plugin::maybe_upgrade() makes the tables still missing on a later
+			// request, and an admin notice says so until it has. Seeding
+			// defaults into tables that are not there would only fail.
+			delete_option( 'cliezoo_version' );
+		}
+		// Before the app's addresses are added to the rewrite rules: one that
+		// a page, post or another plugin already uses moves to a free one.
+		\Cliezoo\Core\App\AppRouter::claim_bases();
+		\Cliezoo\Core\App\AppRouter::ask_for_flush();
+		return $report;
+	}
+
+	/**
+	 * Set from activation until every table is there and `cliezoo_installed`
+	 * has fired, which may be some requests later on a slow server.
+	 */
+	public const PENDING_OPTION = 'cliezoo_install_pending';
+
+	/**
+	 * Says once that an install is complete, whichever request completed it.
+	 *
+	 * @param Plugin $plugin Plugin.
+	 * @return void
+	 */
+	public static function installed( Plugin $plugin ): void {
+		if ( ! get_option( self::PENDING_OPTION ) ) {
+			return;
+		}
+		delete_option( self::PENDING_OPTION );
 		/**
 		 * Cliezoo was installed/activated on a site (modules seed defaults here).
 		 *
 		 * @param Plugin $plugin Plugin.
 		 */
 		do_action( 'cliezoo_installed', $plugin );
-		// Before the app's addresses are added to the rewrite rules: one that
-		// a page, post or another plugin already uses moves to a free one.
-		\Cliezoo\Core\App\AppRouter::claim_bases();
-		\Cliezoo\Core\App\AppRouter::ask_for_flush();
 	}
 
 	/**

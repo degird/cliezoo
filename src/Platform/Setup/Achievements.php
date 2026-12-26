@@ -151,7 +151,7 @@ final class Achievements {
 		}
 		global $wpdb;
 		$table = $plugin->entities()->get( 'tasks' )->table();
-		$found = $wpdb->get_var( "SELECT id FROM {$table} WHERE completed_at IS NOT NULL LIMIT 1" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table name from the entity definition, no user input.
+		$found = $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM %i WHERE completed_at IS NOT NULL LIMIT 1', $table ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 		return null !== $found;
 	}
 

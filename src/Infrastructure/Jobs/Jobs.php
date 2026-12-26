@@ -55,14 +55,143 @@ final class Jobs {
 	 * background work, and anything its install queued, never ran. The check
 	 * is Action Scheduler's own and cheap: it compares a version kept per site.
 	 *
-	 * @return void
+	 * Action Scheduler records its schema as done whether or not the
+	 * database made the tables, so they are checked here afterwards, and a
+	 * missing one is made again with its update forced. The database's
+	 * errors are kept quiet (activation must print nothing); a table still
+	 * missing is returned, for the caller to report and try again later.
+	 *
+	 * @return string[] Tables that are still missing (empty when all are there).
 	 */
-	public static function ensure_tables(): void {
-		foreach ( array( 'ActionScheduler_StoreSchema', 'ActionScheduler_LoggerSchema' ) as $schema ) {
-			if ( class_exists( $schema ) ) {
-				( new $schema() )->register_tables();
+	public static function ensure_tables(): array {
+		global $wpdb;
+		$missing = array();
+		$error   = '';
+		foreach ( self::SCHEMA_TABLES as $schema => $tables ) {
+			if ( ! class_exists( $schema ) ) {
+				continue;
+			}
+			$absent = self::absent( $tables );
+			$from   = \Cliezoo\Core\Data\Migrator::errors_so_far();
+			$shown  = $wpdb->hide_errors(); // Not shown; still in the error log.
+			try {
+				// Forced when a table is gone although the schema is recorded
+				// as done: a failure before, or a table dropped since.
+				( new $schema() )->register_tables( array() !== $absent );
+			} finally {
+				$wpdb->show_errors( $shown );
+			}
+			$said   = \Cliezoo\Core\Data\Migrator::error_since( $from );
+			$error  = '' !== $said ? $said : $error;
+			$absent = self::absent( $tables );
+			array_push( $missing, ...$absent );
+		}
+		self::$last_error = $missing ? $error : '';
+		if ( $missing ) {
+			Logger::error(
+				'Action Scheduler tables could not be created',
+				array(
+					'tables' => $missing,
+					'error'  => $error,
+				)
+			);
+		}
+		return $missing;
+	}
+
+	/**
+	 * The database's error from the last ensure_tables() that left a table
+	 * missing ('' when none was).
+	 *
+	 * @var string
+	 */
+	public static string $last_error = '';
+
+	/**
+	 * Action Scheduler's tables, by the schema that makes them.
+	 */
+	private const SCHEMA_TABLES = array(
+		'ActionScheduler_StoreSchema'  => array( 'actionscheduler_actions', 'actionscheduler_claims', 'actionscheduler_groups' ),
+		'ActionScheduler_LoggerSchema' => array( 'actionscheduler_logs' ),
+	);
+
+	/**
+	 * Which of these tables (unprefixed) this site does not have.
+	 *
+	 * Asked of each table, not looked up in SHOW TABLES, which compares names
+	 * by case on some servers and leaves out temporary tables. A table that
+	 * is not there is an error from the database, kept quiet: it is the
+	 * answer, not a fault.
+	 *
+	 * @param string[] $tables Table names without the site's prefix.
+	 * @return string[] Full names of the missing ones.
+	 */
+	private static function absent( array $tables ): array {
+		global $wpdb;
+		$absent     = array();
+		$suppressed = $wpdb->suppress_errors( true );
+		foreach ( $tables as $table ) {
+			$name = $wpdb->prefix . $table;
+			if ( ! $wpdb->get_col( $wpdb->prepare( 'DESCRIBE %i', $name ), 0 ) ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+				$absent[] = $name;
 			}
 		}
+		$wpdb->suppress_errors( $suppressed );
+		return $absent;
+	}
+
+	/**
+	 * Keeps Action Scheduler's database errors off the screen while it starts
+	 * up late, as it does when Cliezoo is being activated.
+	 *
+	 * On an ordinary request Action Scheduler makes its tables at `init`, like
+	 * any other request's work. When a plugin is activated `init` has already
+	 * run, so it makes them the moment this plugin's file is loaded, and a
+	 * database that refuses would print its error into the activation:
+	 * WordPress then reports "unexpected output". Between Action Scheduler's
+	 * own first and last start-up hooks, and only then, errors are not
+	 * displayed. They still go to the error log, and ensure_tables() checks
+	 * the tables afterwards. Called before Action Scheduler is loaded.
+	 *
+	 * @return void
+	 */
+	public static function quiet_late_start(): void {
+		add_action( 'action_scheduler_pre_init', array( self::class, 'hide_late_start_errors' ), 0 );
+		add_action( 'action_scheduler_init', array( self::class, 'show_late_start_errors' ), PHP_INT_MAX );
+	}
+
+	/**
+	 * What wpdb showed before a late start, while it is quiet (null otherwise).
+	 *
+	 * @var bool|null
+	 */
+	private static ?bool $shown = null;
+
+	/**
+	 * `action_scheduler_pre_init`: hides database errors when `init` has run.
+	 *
+	 * @return void
+	 */
+	public static function hide_late_start_errors(): void {
+		global $wpdb;
+		if ( ! did_action( 'init' ) || null !== self::$shown || ! $wpdb instanceof \wpdb ) {
+			return;
+		}
+		self::$shown = (bool) $wpdb->hide_errors();
+	}
+
+	/**
+	 * `action_scheduler_init`: shows them again as they were.
+	 *
+	 * @return void
+	 */
+	public static function show_late_start_errors(): void {
+		global $wpdb;
+		if ( null === self::$shown ) {
+			return;
+		}
+		$wpdb->show_errors( self::$shown );
+		self::$shown = null;
 	}
 
 	/**
@@ -74,7 +203,11 @@ final class Jobs {
 		if ( ! function_exists( 'as_has_scheduled_action' ) ) {
 			return;
 		}
-		self::ensure_tables();
+		if ( self::ensure_tables() ) {
+			// Nothing can be queued without its tables; the next migration
+			// tries again, and the admin notice names them meanwhile.
+			return;
+		}
 		$recurring = array(
 			self::TICK   => MINUTE_IN_SECONDS,
 			self::HOURLY => HOUR_IN_SECONDS,

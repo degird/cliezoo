@@ -18,6 +18,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+// The engine's own loader, as Pdf.php does: a seal can be asked for before
+// anything else from the PDF engine has been used in the request.
+require_once dirname( __DIR__, 3 ) . '/lib/pdf/autoload.php';
+
 /**
  * A self-signed certificate made for this workspace the first time a copy
  * is sealed, kept with its private key encrypted by the Vault (and listed

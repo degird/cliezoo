@@ -23,7 +23,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * than the retention period (default 30 days), in small batches. Records a
  * module refuses to delete (for example finalized invoices) are skipped.
  *
- * phpcs:disable WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+ * phpcs:disable WordPress.DB.DirectDatabaseQuery
  */
 final class TrashPurger {
 
@@ -65,9 +65,8 @@ final class TrashPurger {
 			if ( ! $entity->soft_delete ) {
 				continue;
 			}
-			$after = (int) ( $cursor[ $entity->name ] ?? 0 );
-			// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-			$ids                     = $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$entity->table()} WHERE deleted_at IS NOT NULL AND deleted_at < %s AND id > %d ORDER BY id LIMIT %d", $cutoff, $after, self::BATCH ) );
+			$after                   = (int) ( $cursor[ $entity->name ] ?? 0 );
+			$ids                     = $wpdb->get_col( $wpdb->prepare( 'SELECT id FROM %i WHERE deleted_at IS NOT NULL AND deleted_at < %s AND id > %d ORDER BY id LIMIT %d', $entity->table(), $cutoff, $after, self::BATCH ) );
 			$cursor[ $entity->name ] = count( $ids ) < self::BATCH ? 0 : (int) max( array_map( 'intval', $ids ) );
 			if ( ! $ids ) {
 				continue;

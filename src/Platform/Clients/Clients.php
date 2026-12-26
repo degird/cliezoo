@@ -17,7 +17,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-// phpcs:disable WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table and column names come from the entity definitions; every value is a placeholder.
+// phpcs:disable WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 
 // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Exception messages are returned as JSON by the REST layer and never printed as HTML.
 
@@ -305,8 +305,8 @@ final class Clients {
 	 */
 	private function move( string $table, string $column, int $from, int $to ): int {
 		global $wpdb;
-		return (int) $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column come from the entity definitions.
-			$wpdb->prepare( "UPDATE {$table} SET {$column} = %d WHERE {$column} = %d", $to, $from )
+		return (int) $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare( 'UPDATE %i SET %i = %d WHERE %i = %d', $table, $column, $to, $column, $from )
 		);
 	}
 }

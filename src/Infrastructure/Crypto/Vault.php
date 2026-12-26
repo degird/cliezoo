@@ -269,7 +269,7 @@ final class Vault {
 		};
 		foreach ( self::locations() as $location ) {
 			list( $table, $column, $context ) = $location;
-			$rows                             = (array) $wpdb->get_results( "SELECT * FROM {$table} WHERE {$column} IS NOT NULL AND {$column} <> ''", ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table/column from code.
+			$rows                             = (array) $wpdb->get_results( $wpdb->prepare( "SELECT * FROM %i WHERE %i IS NOT NULL AND %i <> ''", $table, $column, $column ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 			foreach ( $rows as $row ) {
 				$fresh = $move( (string) $row[ $column ], (string) call_user_func( $context, $row ) );
 				if ( null !== $fresh && ! $dry ) {

@@ -29,7 +29,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * loads this file and runs it for each site. The plugin is not booted
  * during uninstall, so nothing here may use the plugin's services.
  *
- * phpcs:disable WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared
+ * phpcs:disable WordPress.DB.DirectDatabaseQuery
  */
 final class Uninstaller {
 
@@ -105,11 +105,9 @@ final class Uninstaller {
 		$like = $wpdb->esc_like( 'cliezoo_' ) . '%';
 		$logs = $wpdb->prefix . 'actionscheduler_logs';
 		if ( $logs === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $logs ) ) ) ) {
-			// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-			$wpdb->query( $wpdb->prepare( "DELETE l FROM {$logs} l INNER JOIN {$actions} a ON a.action_id = l.action_id WHERE a.hook LIKE %s", $like ) );
+			$wpdb->query( $wpdb->prepare( 'DELETE l FROM %i l INNER JOIN %i a ON a.action_id = l.action_id WHERE a.hook LIKE %s', $logs, $actions, $like ) );
 		}
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-		return (int) $wpdb->query( $wpdb->prepare( "DELETE FROM {$actions} WHERE hook LIKE %s", $like ) );
+		return (int) $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE hook LIKE %s', $actions, $like ) );
 	}
 
 	/**
@@ -122,7 +120,7 @@ final class Uninstaller {
 		global $wpdb;
 		$tables = $wpdb->get_col( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $wpdb->prefix . 'cliezoo_' ) . '%' ) );
 		foreach ( (array) $tables as $table ) {
-			$wpdb->query( 'DROP TABLE IF EXISTS `' . esc_sql( (string) $table ) . '`' );
+			$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', (string) $table ) );
 		}
 		$options = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( 'cliezoo_' ) . '%' ) );
 		foreach ( (array) $options as $option ) {

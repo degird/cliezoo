@@ -376,10 +376,10 @@ final class McpActions {
 						$limit  = max( 1, min( 200, (int) ( $in['limit'] ?? 50 ) ) );
 						$before = (int) ( $in['cursor'] ?? 0 );
 						$table  = $plugin->entities()->get( 'activity' )->table();
-						$rows   = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery,PluginCheck.Security.DirectDB.UnescapedDBParameter
+						$rows   = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 							$wpdb->prepare(
-								// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name from the entity registry.
-								"SELECT * FROM {$table} WHERE channel = %s AND ( %d = 0 OR id < %d ) ORDER BY id DESC LIMIT %d",
+								'SELECT * FROM %i WHERE channel = %s AND ( %d = 0 OR id < %d ) ORDER BY id DESC LIMIT %d',
+								$table,
 								'ability',
 								$before,
 								$before,
@@ -387,9 +387,9 @@ final class McpActions {
 							),
 							ARRAY_A
 						);
-						$more = count( $rows ) > $limit;
-						$rows = array_slice( $rows, 0, $limit );
-						$last = $rows ? (int) end( $rows )['id'] : 0;
+						$more   = count( $rows ) > $limit;
+						$rows   = array_slice( $rows, 0, $limit );
+						$last   = $rows ? (int) end( $rows )['id'] : 0;
 						return array(
 							'next'    => $more ? (string) $last : '',
 							'entries' => array_map(

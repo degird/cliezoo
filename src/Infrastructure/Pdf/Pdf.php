@@ -405,7 +405,9 @@ final class Pdf {
 	 * @return string
 	 */
 	public static function temp( string $pdf, string $name ): string {
-		$dir = trailingslashit( \Cliezoo\Infrastructure\Storage\LocalDriver::base() ) . 'tmp/pdf-' . strtolower( wp_generate_password( 12, false ) );
+		// 128 random bits: the file inside keeps a readable name for the
+		// mail it is attached to, so the folder's name is what cannot be guessed.
+		$dir = trailingslashit( \Cliezoo\Infrastructure\Storage\LocalDriver::base() ) . 'tmp/pdf-' . bin2hex( random_bytes( 16 ) );
 		wp_mkdir_p( $dir );
 		$path = $dir . '/' . sanitize_file_name( $name ) . '.pdf';
 		file_put_contents( $path, $pdf ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- The private temp folder.

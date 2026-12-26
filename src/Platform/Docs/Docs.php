@@ -25,7 +25,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Exception messages are returned as JSON by the REST layer and never printed as HTML.
-// phpcs:disable WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Tables and fragments come from code; every value is a placeholder.
+// phpcs:disable WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 
 /**
  * The docs service.
@@ -553,9 +553,8 @@ final class Docs {
 		 * @param array $columns Column names on the docs table.
 		 */
 		$more = array_values( array_filter( array_map( 'strval', (array) apply_filters( 'cliezoo_docs_tree_columns', array() ) ), static fn( string $one ): bool => 1 === preg_match( '/^[a-z_]{1,40}$/', $one ) && isset( $entity->fields[ $one ] ) ) );
-		$also = $more ? ', t.' . implode( ', t.', $more ) : '';
-		$sql  = "SELECT t.id, t.uid, t.number, t.title, t.description, t.icon, t.parent_id, t.position, t.is_sop{$also}, t.tags, t.updated_at FROM {$entity->table()} t WHERE {$where} ORDER BY t.position IS NULL, t.position, t.title LIMIT " . self::TREE;
-		$rows = (array) $wpdb->get_results( $args ? $wpdb->prepare( $sql, $args ) : $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Prepared when it has values; the fragments come from the policy.
+		$also = str_repeat( ', t.%i', count( $more ) );
+		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT t.id, t.uid, t.number, t.title, t.description, t.icon, t.parent_id, t.position, t.is_sop{$also}, t.tags, t.updated_at FROM %i t WHERE {$where} ORDER BY t.position IS NULL, t.position, t.title LIMIT %d", array_merge( $more, array( $entity->table() ), $args, array( self::TREE ) ) ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 		// The pages inside an archived doc are put away with it. Shown at the
 		// top instead, a drag would move them out of it for good.
 		$away = $this->archived_pages( $entity->table() );
@@ -602,12 +601,11 @@ final class Docs {
 	 */
 	private function archived_pages( string $table ): array {
 		global $wpdb;
-		$parents = array_map( 'intval', (array) $wpdb->get_col( "SELECT id FROM {$table} WHERE archived_at IS NOT NULL AND deleted_at IS NULL LIMIT " . self::TREE ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table name from the entity definition; no values.
+		$parents = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( 'SELECT id FROM %i WHERE archived_at IS NOT NULL AND deleted_at IS NULL LIMIT %d', $table, self::TREE ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 		$away    = array();
 		$found   = 0;
 		for ( $depth = 0; $parents && $depth < 20 && $found < self::TREE; $depth++ ) {
-			$in       = implode( ',', $parents );
-			$children = array_map( 'intval', (array) $wpdb->get_col( "SELECT id FROM {$table} WHERE parent_id IN ({$in}) AND deleted_at IS NULL" ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Ids cast to int.
+			$children = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( 'SELECT id FROM %i WHERE parent_id IN (' . implode( ',', array_fill( 0, count( $parents ), '%d' ) ) . ') AND deleted_at IS NULL', array_merge( array( $table ), $parents ) ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 			$parents  = array();
 			foreach ( $children as $id ) {
 				if ( ! isset( $away[ $id ] ) ) {
@@ -658,7 +656,7 @@ final class Docs {
 		}
 		$siblings = array_map(
 			'intval',
-			(array) $wpdb->get_col( $wpdb->prepare( "SELECT t.id FROM {$entity->table()} t WHERE {$where} ORDER BY t.position IS NULL, t.position, t.title LIMIT " . self::TREE, $args ) ) // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Fragments come from code and the policy; values are placeholders.
+			(array) $wpdb->get_col( $wpdb->prepare( "SELECT t.id FROM %i t WHERE {$where} ORDER BY t.position IS NULL, t.position, t.title LIMIT %d", array_merge( array( $entity->table() ), $args, array( self::TREE ) ) ) ) // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 		);
 		array_splice( $siblings, max( 0, min( count( $siblings ), $position ) ), 0, array( (int) $row['id'] ) );
 		foreach ( $siblings as $i => $id ) {

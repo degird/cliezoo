@@ -70,10 +70,10 @@ final class Contacts {
 		}
 		$service = $this->plugin->service( 'contacts' );
 		$table   = $service->entity()->table();
-		$found   = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery,PluginCheck.Security.DirectDB.UnescapedDBParameter -- A lookup across clients, filtered by policy below.
+		$found   = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 			$wpdb->prepare(
-				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table from code.
-				"SELECT * FROM {$table} WHERE deleted_at IS NULL AND ( ( %s <> '' AND LOWER(email) = %s ) OR ( %s <> '' AND name LIKE %s ) ) ORDER BY id DESC LIMIT 50",
+				"SELECT * FROM %i WHERE deleted_at IS NULL AND ( ( %s <> '' AND LOWER(email) = %s ) OR ( %s <> '' AND name LIKE %s ) ) ORDER BY id DESC LIMIT 50",
+				$table,
 				$email,
 				$email,
 				$name,
@@ -81,7 +81,7 @@ final class Contacts {
 			),
 			ARRAY_A
 		);
-		$out = array();
+		$out     = array();
 		foreach ( $found as $row ) {
 			if ( $this->plugin->policy()->can( $actor, Policy::VIEW, $service->entity(), $row ) ) {
 				$out[] = $service->present( $actor, $row );

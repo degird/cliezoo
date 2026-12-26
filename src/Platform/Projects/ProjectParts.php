@@ -429,7 +429,7 @@ final class ProjectParts {
 		$members = $this->plugin->service( 'members' )->repository();
 		$access  = $this->plugin->get( AccessService::class );
 		$table   = $wpdb->prefix . 'cliezoo_access';
-		foreach ( (array) $wpdb->get_results( $wpdb->prepare( "SELECT principal_type, principal_id FROM {$table} WHERE object_type = 'conversations' AND object_id = %d", (int) $thread['id'] ), ARRAY_A ) as $grant ) { // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table from the prefix; values are placeholders.
+		foreach ( (array) $wpdb->get_results( $wpdb->prepare( "SELECT principal_type, principal_id FROM %i WHERE object_type = 'conversations' AND object_id = %d", $table, (int) $thread['id'] ), ARRAY_A ) as $grant ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 			$member = 'user' === $grant['principal_type'] ? $members->find( (int) $grant['principal_id'] ) : null;
 			if ( 'client' === $grant['principal_type'] || ( $member && 'client' === (string) $member['kind'] ) ) {
 				$access->remove( 'conversations', (int) $thread['id'], (string) $grant['principal_type'], (int) $grant['principal_id'] );

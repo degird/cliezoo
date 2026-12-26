@@ -31,7 +31,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * account is left alone until that access is ended, the same rule the
  * member eraser follows.
  *
- * phpcs:disable WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+ * phpcs:disable WordPress.DB.DirectDatabaseQuery
  */
 final class ContactData {
 
@@ -71,15 +71,15 @@ final class ContactData {
 		// (G-0380): found by a text match, then checked properly.
 		global $wpdb;
 		$table = $this->plugin->entities()->get( 'contacts' )->table();
-		$more  = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter
+		$more  = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Cliezoo's own tables.
 			$wpdb->prepare(
-				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name from the entity registry.
-				"SELECT * FROM {$table} WHERE emails LIKE %s LIMIT 50",
+				'SELECT * FROM %i WHERE emails LIKE %s LIMIT 50',
+				$table,
 				'%' . $wpdb->esc_like( $email ) . '%'
 			),
 			ARRAY_A
 		);
-		$have = array_map( 'intval', array_column( $found, 'id' ) );
+		$have  = array_map( 'intval', array_column( $found, 'id' ) );
 		foreach ( $more as $row ) {
 			$listed = array_map( static fn( $one ): string => strtolower( is_array( $one ) ? (string) ( $one['email'] ?? $one['address'] ?? '' ) : (string) $one ), (array) json_decode( (string) $row['emails'], true ) );
 			if ( in_array( strtolower( $email ), $listed, true ) && ! in_array( (int) $row['id'], $have, true ) ) {
@@ -256,11 +256,10 @@ final class ContactData {
 			global $wpdb;
 			$table = $this->plugin->entities()->get( 'comments' )->table();
 			$ids   = array_map( 'intval', array_column( $written, 'id' ) );
-			// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
 			$wpdb->query(
 				$wpdb->prepare(
-					"UPDATE {$table} SET body = %s, files = NULL, mentioned = NULL WHERE id IN (" . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Placeholders built above.
-					array_merge( array( '<p>' . esc_html__( 'Removed at the writer\'s request.', 'cliezoo' ) . '</p>' ), $ids )
+					'UPDATE %i SET body = %s, files = NULL, mentioned = NULL WHERE id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')',
+					array_merge( array( $table, '<p>' . esc_html__( 'Removed at the writer\'s request.', 'cliezoo' ) . '</p>' ), $ids )
 				)
 			);
 			$removed = true;
@@ -353,17 +352,14 @@ final class ContactData {
 		if ( ! $members || ! $this->plugin->entities()->has( 'comments' ) ) {
 			return array();
 		}
-		$table = $this->plugin->entities()->get( 'comments' )->table();
-		$in    = implode( ',', array_fill( 0, count( $members ), '%d' ) );
-		$left  = $remaining ? ' AND body NOT LIKE %s' : '';
-		$args  = $members;
-		if ( $remaining ) {
-			$args[] = '%' . $wpdb->esc_like( __( 'Removed at the writer\'s request.', 'cliezoo' ) ) . '%';
-		}
+		$table  = $this->plugin->entities()->get( 'comments' )->table();
+		$in     = implode( ',', array_fill( 0, count( $members ), '%d' ) );
+		$args   = $members;
+		$args[] = $remaining ? 1 : 0;
+		$args[] = '%' . $wpdb->esc_like( __( 'Removed at the writer\'s request.', 'cliezoo' ) ) . '%';
 		$args[] = self::PAGE;
 		$args[] = $offset;
-		// phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Placeholders built above.
-		return (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, uid, body, created_at FROM {$table} WHERE created_by IN ({$in}) AND deleted_at IS NULL{$left} ORDER BY id ASC LIMIT %d OFFSET %d", $args ), ARRAY_A );
+		return (array) $wpdb->get_results( $wpdb->prepare( 'SELECT id, uid, body, created_at FROM %i WHERE created_by IN (' . implode( ',', array_fill( 0, count( $members ), '%d' ) ) . ') AND deleted_at IS NULL AND ( %d = 0 OR body NOT LIKE %s ) ORDER BY id ASC LIMIT %d OFFSET %d', array_merge( array( $table ), $args ) ), ARRAY_A );
 	}
 
 	/**
@@ -381,7 +377,6 @@ final class ContactData {
 		}
 		$table = $this->plugin->entities()->get( 'files' )->table();
 		$in    = implode( ',', array_fill( 0, count( $members ), '%d' ) );
-		// phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Placeholders built above.
-		return (array) $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$table} WHERE created_by IN ({$in}) AND deleted_at IS NULL ORDER BY id ASC LIMIT %d OFFSET %d", array_merge( $members, array( $limit, $offset ) ) ), ARRAY_A );
+		return (array) $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM %i WHERE created_by IN (' . implode( ',', array_fill( 0, count( $members ), '%d' ) ) . ') AND deleted_at IS NULL ORDER BY id ASC LIMIT %d OFFSET %d', array_merge( array( $table ), $members, array( $limit, $offset ) ) ), ARRAY_A );
 	}
 }

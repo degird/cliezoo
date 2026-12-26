@@ -302,9 +302,11 @@ final class Comments {
 		 */
 		$access = (string) apply_filters( 'cliezoo_comment_file_access', 'inherit', $entity );
 		$table  = $this->plugin->entities()->get( 'files' )->table();
-		$in     = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table from code; the IN list is built from placeholders.
-		$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET access = %s WHERE id IN ({$in}) AND access = 'internal'", array_merge( array( $access ), $ids ) ) );
+		// A message written to go later is not a reply yet; without the
+		// conversations module there are none.
+		$held = $this->plugin->entities()->get( 'comments' )->has_column( 'send_at' ) ? 'send_at' : 'deleted_at';
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+		$wpdb->query( $wpdb->prepare( 'UPDATE %i SET access = %s WHERE id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ") AND access = 'internal'", array_merge( array( $table, $access ), $ids ) ) );
 	}
 
 	/**
@@ -321,8 +323,8 @@ final class Comments {
 		global $wpdb;
 		$table = $this->plugin->entities()->get( 'files' )->table();
 		$in    = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table from code; the IN list is built from placeholders.
-		$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET access = 'internal' WHERE id IN ({$in})", $ids ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+		$wpdb->query( $wpdb->prepare( "UPDATE %i SET access = 'internal' WHERE id IN (" . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')', array_merge( array( $table ), $ids ) ) );
 	}
 
 	/**
@@ -743,12 +745,12 @@ final class Comments {
 	 */
 	private function replies( array $ids, Actor $actor ): array {
 		global $wpdb;
-		$table  = $this->plugin->entities()->get( 'comments' )->table();
-		$in     = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
-		$hidden = $actor->is_client() ? ' AND internal = 0' : '';
-		$held   = $this->plugin->entities()->get( 'comments' )->has_column( 'send_at' ) ? ' AND send_at IS NULL' : '';
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and fragments from code.
-		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT parent_id, COUNT(*) AS n FROM {$table} WHERE parent_id IN ({$in}) AND deleted_at IS NULL{$hidden}{$held} GROUP BY parent_id", $ids ), ARRAY_A );
+		$table = $this->plugin->entities()->get( 'comments' )->table();
+		// A message written to go later is not a reply yet; without the
+		// conversations module there are none.
+		$held = $this->plugin->entities()->get( 'comments' )->has_column( 'send_at' ) ? 'send_at' : 'deleted_at';
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+		$rows = (array) $wpdb->get_results( $wpdb->prepare( 'SELECT parent_id, COUNT(*) AS n FROM %i WHERE parent_id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ') AND deleted_at IS NULL AND %i IS NULL AND ( %d = 0 OR internal = 0 ) GROUP BY parent_id', array_merge( array( $table ), $ids, array( $held, $actor->is_client() ? 1 : 0 ) ) ), ARRAY_A );
 		$out  = array();
 		foreach ( $rows as $row ) {
 			$out[ (int) $row['parent_id'] ] = (int) $row['n'];

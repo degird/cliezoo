@@ -112,14 +112,10 @@ final class OwnerGone {
 				continue;
 			}
 			$table = $this->plugin->entities()->get( $type )->table();
-			$set   = "{$column} = NULL";
-			if ( 'archive' === self::$choice ) {
-				$set .= $wpdb->prepare( ', archived_at = COALESCE(archived_at, %s)', $now );
-			}
-			if ( 'trash' === self::$choice ) {
-				$set .= $wpdb->prepare( ', deleted_at = COALESCE(deleted_at, %s)', $now );
-			}
-			$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET {$set} WHERE {$column} = %d", $id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column from code; values prepared.
+			// Unfiled only: the date it has, or none, is what it keeps.
+			$dated = 'trash' === self::$choice ? 'deleted_at' : 'archived_at';
+			$when  = in_array( self::$choice, array( 'archive', 'trash' ), true ) ? 1 : 0;
+			$wpdb->query( $wpdb->prepare( 'UPDATE %i SET %i = NULL, %i = CASE WHEN %d = 1 THEN COALESCE(%i, %s) ELSE %i END WHERE %i = %d', $table, $column, $dated, $when, $dated, $now, $dated, $column, $id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 		}
 		do_action(
 			'cliezoo_audit',

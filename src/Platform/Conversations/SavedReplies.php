@@ -73,8 +73,8 @@ final class SavedReplies {
 		global $wpdb;
 		$table = $this->plugin->entities()->get( 'templates' )->table();
 		$like  = '%' . $wpdb->esc_like( $q ) . '%';
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table from code.
-		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$table} WHERE type = 'reply' AND deleted_at IS NULL AND (%s = '' OR name LIKE %s OR content LIKE %s) ORDER BY name LIMIT %d", $q, $like, $like, self::LIST ), ARRAY_A );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT * FROM %i WHERE type = 'reply' AND deleted_at IS NULL AND (%s = '' OR name LIKE %s OR content LIKE %s) ORDER BY name LIMIT %d", $table, $q, $like, $like, self::LIST ), ARRAY_A );
 		return array_map( fn( array $row ): array => $this->present( $actor, $row ), $rows );
 	}
 

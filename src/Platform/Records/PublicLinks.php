@@ -124,7 +124,7 @@ final class PublicLinks {
 		$table = $plugin->entities()->get( $entity )->table();
 		// Deleted ones count too: their address stays theirs until they are
 		// gone for good, so a restored page does not lose it.
-		$taken = (int) $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$table} WHERE slug = %s AND id <> %d LIMIT 1", $slug, (int) ( $existing['id'] ?? 0 ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table from code.
+		$taken = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM %i WHERE slug = %s AND id <> %d LIMIT 1', $table, $slug, (int) ( $existing['id'] ?? 0 ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 		if ( $taken > 0 ) {
 			throw ActionError::validation( __( 'That short address is already in use.', 'cliezoo' ) );
 		}

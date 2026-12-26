@@ -29,7 +29,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * site whose cron missed a morning still says it, once, and says "overdue"
  * rather than pretending it is still due today.
  *
- * phpcs:disable WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+ * phpcs:disable WordPress.DB.DirectDatabaseQuery
  */
 final class DueNotices {
 
@@ -105,18 +105,19 @@ final class DueNotices {
 		for ( $round = 0; $round < $rounds; $round++ ) {
 			$ids = array_map(
 				'intval',
-				// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
 				(array) $wpdb->get_col(
 					$wpdb->prepare(
 						// Tasks already told about for this due date are not read
 						// again: they filled the batches, so past a few thousand
 						// the rest were never told (F-0195).
-						"SELECT id FROM {$table} t WHERE due_date BETWEEN %s AND %s AND completed_at IS NULL AND deleted_at IS NULL AND archived_at IS NULL AND id > %d"
-						. " AND NOT EXISTS (SELECT 1 FROM {$told_in} n WHERE n.dedupe = CONCAT('task.due:', t.id, ':', LEFT(t.due_date, 10)))"
+						'SELECT id FROM %i t WHERE due_date BETWEEN %s AND %s AND completed_at IS NULL AND deleted_at IS NULL AND archived_at IS NULL AND id > %d'
+						. " AND NOT EXISTS (SELECT 1 FROM %i n WHERE n.dedupe = CONCAT('task.due:', t.id, ':', LEFT(t.due_date, 10)))"
 						. ' ORDER BY id ASC LIMIT %d',
+						$table,
 						$oldest,
 						$today,
 						$after,
+						$told_in,
 						self::BATCH
 					)
 				)

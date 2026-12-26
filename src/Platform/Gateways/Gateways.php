@@ -1126,9 +1126,8 @@ final class Gateways {
 		// attempt is claimed as paid once; every later word is a repeat.
 		global $wpdb;
 		$table   = $attempts->entity()->table();
-		$claimed = (int) $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter
-			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name from the entity registry.
-			$wpdb->prepare( "UPDATE {$table} SET status = 'paid', updated_at = %s WHERE id = %d AND status <> 'paid'", gmdate( 'Y-m-d H:i:s' ), (int) $attempt['id'] )
+		$claimed = (int) $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Cliezoo's own tables.
+			$wpdb->prepare( "UPDATE %i SET status = 'paid', updated_at = %s WHERE id = %d AND status <> 'paid'", $table, gmdate( 'Y-m-d H:i:s' ), (int) $attempt['id'] )
 		);
 		if ( 1 !== $claimed ) {
 			return array(

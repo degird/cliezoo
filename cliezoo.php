@@ -3,7 +3,7 @@
  * Plugin Name:       Cliezoo
  * Plugin URI:        https://cliezoo.com/
  * Description:       Run your whole client business inside WordPress: CRM, projects, tasks, files, client portal, documents with e-signature, invoices and payments, time tracking, reminders and AI helpers.
- * Version:           1.0.2
+ * Version:           1.0.5
  * Requires at least: 7.0
  * Requires PHP:      8.1
  * Author:            Degird
@@ -20,7 +20,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'CLIEZOO_VERSION', '1.0.2' );
+define( 'CLIEZOO_VERSION', '1.0.5' );
 define( 'CLIEZOO_FILE', __FILE__ );
 define( 'CLIEZOO_PATH', plugin_dir_path( __FILE__ ) );
 define( 'CLIEZOO_URL', plugin_dir_url( __FILE__ ) );
@@ -48,6 +48,8 @@ if ( is_readable( CLIEZOO_PATH . 'vendor-prefixed/autoload.php' ) ) {
 // that ships it registers its copy, and the newest one wins for
 // the whole site. A renamed copy would run a second scheduler
 // over the same tables.
+// Its database errors stay off the screen when it starts during activation.
+\Cliezoo\Infrastructure\Jobs\Jobs::quiet_late_start();
 require_once CLIEZOO_PATH . 'vendor/woocommerce/action-scheduler/action-scheduler.php';
 
 register_activation_hook( __FILE__, array( \Cliezoo\Core\Installer::class, 'activate' ) );

@@ -787,8 +787,8 @@ final class AuthService {
 	public function email_changed( int $user_id, string $old_email, string $new_email ): void {
 		global $wpdb;
 		$tokens = $this->plugin->entities()->get( 'auth_tokens' )->table();
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table from code.
-		$wpdb->query( $wpdb->prepare( "DELETE FROM {$tokens} WHERE user_id = %d AND type IN ('magic','reset','email_otp','2fa_challenge','email_verify') AND used_at IS NULL", $user_id ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+		$wpdb->query( $wpdb->prepare( "DELETE FROM %i WHERE user_id = %d AND type IN ('magic','reset','email_otp','2fa_challenge','email_verify') AND used_at IS NULL", $tokens, $user_id ) );
 		$new_email = sanitize_email( $new_email );
 		if ( '' === $new_email ) {
 			return;
@@ -987,7 +987,7 @@ final class AuthService {
 		}
 		global $wpdb;
 		$table = $this->plugin->entities()->get( 'audit_log' )->table();
-		$rows  = (array) $wpdb->get_results( $wpdb->prepare( "SELECT event, status, ip, user_agent, created_at FROM {$table} WHERE user_id = %d AND event IN ('login','login_failed','logout') ORDER BY id DESC LIMIT %d", $user_id, (int) ( $in['limit'] ?? 20 ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table from code.
+		$rows  = (array) $wpdb->get_results( $wpdb->prepare( "SELECT event, status, ip, user_agent, created_at FROM %i WHERE user_id = %d AND event IN ('login','login_failed','logout') ORDER BY id DESC LIMIT %d", $table, $user_id, (int) ( $in['limit'] ?? 20 ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 		return array_map(
 			static fn( array $row ): array => array(
 				'event'      => (string) $row['event'],
@@ -1074,6 +1074,6 @@ final class AuthService {
 	public function purge_expired_tokens(): void {
 		global $wpdb;
 		$table = $this->plugin->entities()->get( 'auth_tokens' )->table();
-		$wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE expires_at < %s", gmdate( 'Y-m-d H:i:s', time() - DAY_IN_SECONDS ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table from code.
+		$wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE expires_at < %s', $table, gmdate( 'Y-m-d H:i:s', time() - DAY_IN_SECONDS ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 	}
 }

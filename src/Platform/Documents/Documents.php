@@ -127,10 +127,10 @@ final class Documents {
 		global $wpdb;
 		$table = $this->plugin->service( 'documents' )->entity()->table();
 		// The ones about to lapse, so each can be said to have (E-0009).
-		$going = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery,PluginCheck.Security.DirectDB.UnescapedDBParameter
+		$going = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 			$wpdb->prepare(
-				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- The table comes from the entity definition.
-				"SELECT * FROM {$table} WHERE sent_at IS NOT NULL AND status IN ('sent','viewed') AND expires_on IS NOT NULL AND expires_on < %s LIMIT 500",
+				"SELECT * FROM %i WHERE sent_at IS NOT NULL AND status IN ('sent','viewed') AND expires_on IS NOT NULL AND expires_on < %s LIMIT 500",
+				$table,
 				current_time( 'Y-m-d' )
 			),
 			ARRAY_A
@@ -139,11 +139,10 @@ final class Documents {
 			return;
 		}
 		$ids = array_map( 'intval', array_column( $going, 'id' ) );
-		$wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery,PluginCheck.Security.DirectDB.UnescapedDBParameter
+		$wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 			$wpdb->prepare(
-				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- The table comes from the entity definition; one placeholder per id.
-				"UPDATE {$table} SET status = 'expired' WHERE id IN (" . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ") AND status IN ('sent','viewed')",
-				$ids
+				"UPDATE %i SET status = 'expired' WHERE id IN (" . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ") AND status IN ('sent','viewed')",
+				array_merge( array( $table ), $ids )
 			)
 		);
 		foreach ( $going as $before ) {
@@ -859,11 +858,11 @@ final class Documents {
 		$until = gmdate( 'Y-m-d', (int) strtotime( $today . ' +3 days' ) );
 		$docs  = $this->plugin->service( 'documents' );
 		global $wpdb;
-		$table = $docs->entity()->table();
-		$rows  = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery,PluginCheck.Security.DirectDB.UnescapedDBParameter
+		$table    = $docs->entity()->table();
+		$rows     = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 			$wpdb->prepare(
-				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- The table comes from the entity definition.
-				"SELECT * FROM {$table} WHERE deleted_at IS NULL AND sent_at IS NOT NULL AND status IN ('sent','viewed') AND expires_on IS NOT NULL AND expires_on >= %s AND expires_on <= %s LIMIT 500",
+				"SELECT * FROM %i WHERE deleted_at IS NULL AND sent_at IS NOT NULL AND status IN ('sent','viewed') AND expires_on IS NOT NULL AND expires_on >= %s AND expires_on <= %s LIMIT 500",
+				$table,
 				$today,
 				$until
 			),
@@ -1034,9 +1033,8 @@ final class Documents {
 		// was read goes on.
 		global $wpdb;
 		$table   = $this->plugin->entities()->get( 'documents' )->table();
-		$claimed = (int) $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter
-			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name from the entity registry.
-			$wpdb->prepare( "UPDATE {$table} SET status = %s WHERE id = %d AND status = %s", $said, (int) $row['id'], (string) $row['status'] )
+		$claimed = (int) $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Cliezoo's own tables.
+			$wpdb->prepare( 'UPDATE %i SET status = %s WHERE id = %d AND status = %s', $table, $said, (int) $row['id'], (string) $row['status'] )
 		);
 		if ( 1 !== $claimed ) {
 			throw ActionError::conflict(
@@ -1417,7 +1415,7 @@ final class Documents {
 		if ( $actor->member_id > 0 && (int) ( $row['created_by'] ?? 0 ) === $actor->member_id ) {
 			global $wpdb;
 			$table  = $this->plugin->entities()->get( 'members' )->table();
-			$others = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE status = 'active' AND kind = 'staff' AND role IN ('owner', 'admin') AND id <> %d", $actor->member_id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table from code.
+			$others = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM %i WHERE status = 'active' AND kind = 'staff' AND role IN ('owner', 'admin') AND id <> %d", $table, $actor->member_id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 			if ( $others > 0 ) {
 				throw new ActionError( 'cliezoo_forbidden', __( 'Somebody other than whoever wrote it approves it.', 'cliezoo' ), 403 );
 			}
@@ -1481,7 +1479,7 @@ final class Documents {
 		}
 		global $wpdb;
 		$table = cliezoo()->entities()->get( 'document_signers' )->table();
-		$rows  = (array) $wpdb->get_results( 'SELECT document_id, status, COUNT(*) AS n FROM ' . $table . ' WHERE document_id IN (' . implode( ',', $ids ) . ') GROUP BY document_id, status', ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table from code; ids are integers.
+		$rows  = (array) $wpdb->get_results( $wpdb->prepare( 'SELECT document_id, status, COUNT(*) AS n FROM %i WHERE document_id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ') GROUP BY document_id, status', array_merge( array( $table ), $ids ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 		$by    = array();
 		foreach ( $rows as $one ) {
 			$by[ (int) $one['document_id'] ][ (string) $one['status'] ] = (int) $one['n'];
@@ -1615,11 +1613,11 @@ final class Documents {
 	public function renewal_deals_due( string $today = '' ): int {
 		$today = '' !== $today ? $today : current_time( 'Y-m-d' );
 		global $wpdb;
-		$table = $this->plugin->service( 'documents' )->entity()->table();
-		$rows  = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery,PluginCheck.Security.DirectDB.UnescapedDBParameter
+		$table    = $this->plugin->service( 'documents' )->entity()->table();
+		$rows     = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 			$wpdb->prepare(
-				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- The table comes from the entity definition.
-				"SELECT * FROM {$table} WHERE deleted_at IS NULL AND kind = 'contract' AND status = 'accepted' AND renewal_deal_id IS NULL AND ends_on IS NOT NULL AND ends_on >= %s AND DATE_SUB(ends_on, INTERVAL GREATEST(COALESCE(notice_days, 0), 30) DAY) <= %s LIMIT 200",
+				"SELECT * FROM %i WHERE deleted_at IS NULL AND kind = 'contract' AND status = 'accepted' AND renewal_deal_id IS NULL AND ends_on IS NOT NULL AND ends_on >= %s AND DATE_SUB(ends_on, INTERVAL GREATEST(COALESCE(notice_days, 0), 30) DAY) <= %s LIMIT 200",
+				$table,
 				$today,
 				$today
 			),

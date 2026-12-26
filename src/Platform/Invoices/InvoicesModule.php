@@ -529,10 +529,10 @@ final class InvoicesModule extends BaseModule {
 					return $parts;
 				}
 				$table = $plugin->entities()->get( 'invoices' )->table();
-				$row   = (array) $wpdb->get_row( // phpcs:ignore WordPress.DB.DirectDatabaseQuery,PluginCheck.Security.DirectDB.UnescapedDBParameter
+				$row   = (array) $wpdb->get_row( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 					$wpdb->prepare(
-						// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- The table comes from the entity definition.
-						"SELECT COUNT(*) AS seen, COALESCE(SUM(CASE WHEN finalized_at IS NOT NULL AND status NOT IN ('void','uncollectible') THEN total ELSE 0 END),0) AS invoiced, COALESCE(SUM(paid_total),0) AS collected FROM {$table} WHERE project_id = %d AND deleted_at IS NULL AND currency = %s",
+						"SELECT COUNT(*) AS seen, COALESCE(SUM(CASE WHEN finalized_at IS NOT NULL AND status NOT IN ('void','uncollectible') THEN total ELSE 0 END),0) AS invoiced, COALESCE(SUM(paid_total),0) AS collected FROM %i WHERE project_id = %d AND deleted_at IS NULL AND currency = %s",
+						$table,
 						$id,
 						(string) ( $project['currency'] ?? '' )
 					),

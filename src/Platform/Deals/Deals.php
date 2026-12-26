@@ -630,10 +630,10 @@ final class Deals {
 		$table = $deals->entity()->table();
 		$rows  = array();
 		for ( $page = 0; $page < 20; $page++ ) {
-			$batch = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery,PluginCheck.Security.DirectDB.UnescapedDBParameter
+			$batch = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 				$wpdb->prepare(
-					// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name from the entity registry.
-					"SELECT * FROM {$table} WHERE status = 'open' AND deleted_at IS NULL ORDER BY COALESCE(last_touch_at, created_at) ASC, id ASC LIMIT 500 OFFSET %d",
+					"SELECT * FROM %i WHERE status = 'open' AND deleted_at IS NULL ORDER BY COALESCE(last_touch_at, created_at) ASC, id ASC LIMIT 500 OFFSET %d",
+					$table,
 					$page * 500
 				),
 				ARRAY_A
@@ -742,10 +742,10 @@ final class Deals {
 		// follow-ups were overdue a newly due one was never told (D-0314).
 		// Already told is skipped by the dedupe key.
 		for ( $round = 0; $round < 20; $round++ ) {
-			$rows = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery,PluginCheck.Security.DirectDB.UnescapedDBParameter
+			$rows = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 				$wpdb->prepare(
-					// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- The table comes from the entity definition.
-					"SELECT * FROM {$table} WHERE deleted_at IS NULL AND archived_at IS NULL AND status = 'open' AND next_step_on IS NOT NULL AND next_step_on <= %s AND id > %d ORDER BY id LIMIT 500",
+					"SELECT * FROM %i WHERE deleted_at IS NULL AND archived_at IS NULL AND status = 'open' AND next_step_on IS NOT NULL AND next_step_on <= %s AND id > %d ORDER BY id LIMIT 500",
+					$table,
 					$today,
 					$after
 				),

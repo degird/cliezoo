@@ -167,13 +167,19 @@ final class Signer {
 	 * @throws PdfException When signing fails.
 	 */
 	public function sign( string $data ): string {
-		$in    = $this->temp_file();
-		$out   = $this->temp_file();
-		$chain = $this->chain ? $this->temp_file() : null;
+		$in    = null;
+		$out   = null;
+		$chain = null;
+		$der   = '';
 		try {
-			file_put_contents( $in, $data );
-			if ( null !== $chain ) {
-				file_put_contents( $chain, implode( "\n", $this->chain ) );
+			// Made inside the try, so a file made before a later one fails
+			// is still deleted.
+			$in  = $this->temp_file();
+			$out = $this->temp_file();
+			self::write( $in, $data );
+			if ( $this->chain ) {
+				$chain = $this->temp_file();
+				self::write( $chain, implode( "\n", $this->chain ) );
 			}
 			$key = array( $this->key, $this->passphrase );
 			if ( function_exists( 'openssl_cms_sign' ) ) {
@@ -187,13 +193,7 @@ final class Signer {
 			}
 		} finally {
 			foreach ( array( $in, $out, $chain ) as $file ) {
-				if ( null !== $file && is_file( $file ) ) {
-					if ( function_exists( 'wp_delete_file' ) ) {
-						wp_delete_file( $file );
-					} else {
-						unlink( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- The engine outside WordPress, from its own tools.
-					}
-				}
+				self::remove( $file );
 			}
 		}
 		if ( '' === $der ) {
@@ -246,20 +246,58 @@ final class Signer {
 	 * @throws PdfException When none can be made.
 	 */
 	private function temp_file(): string {
-		$file = tempnam( $this->temp, 'czsig' );
-		// tempnam() falls back to the system's temp folder when the one asked
-		// for cannot be written: refused, so nothing is written elsewhere.
-		if ( false === $file || realpath( dirname( $file ) ) !== realpath( $this->temp ) ) {
-			if ( is_string( $file ) && is_file( $file ) ) {
-				if ( function_exists( 'wp_delete_file' ) ) {
-					wp_delete_file( $file );
-				} else {
-					unlink( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- The engine outside WordPress, from its own tools.
-				}
-			}
+		// Not tempnam(): its names are short enough to guess (a prefix and six
+		// characters), and it falls back to the system's temp folder when the
+		// one asked for cannot be written. The bytes being signed are a
+		// private document, so the name is 128 random bits, the file is made
+		// only if no file has that name yet ('x'), and nothing is ever written
+		// anywhere but the folder the signer was given.
+		$dir = rtrim( $this->temp, '/\\' );
+		if ( '' === $dir || ! is_dir( $dir ) || ! is_writable( $dir ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- The engine runs outside WordPress too.
 			throw new PdfException( 'No temporary file could be made for signing.' );
 		}
-		return $file;
+		for ( $attempt = 0; $attempt < 3; $attempt++ ) {
+			$file   = $dir . DIRECTORY_SEPARATOR . 'czsig-' . bin2hex( random_bytes( 16 ) ) . '.tmp';
+			$handle = @fopen( $file, 'xb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen, WordPress.PHP.NoSilencedErrors.Discouraged -- Exclusive create; a failure is handled below, never printed.
+			if ( false !== $handle ) {
+				fclose( $handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- See above.
+				// Readable by the server's own user only, where the system allows it.
+				@chmod( $file, 0600 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod, WordPress.PHP.NoSilencedErrors.Discouraged -- Best effort; some hosts refuse chmod.
+				return $file;
+			}
+		}
+		throw new PdfException( 'No temporary file could be made for signing.' );
+	}
+
+	/**
+	 * Writes bytes to a temporary file made by temp_file().
+	 *
+	 * @param string $file  The file.
+	 * @param string $bytes What goes in it.
+	 * @return void
+	 * @throws PdfException When not every byte could be written.
+	 */
+	private static function write( string $file, string $bytes ): void {
+		if ( strlen( $bytes ) !== file_put_contents( $file, $bytes ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- A private temporary file the engine just made.
+			throw new PdfException( 'The document could not be prepared for signing.' );
+		}
+	}
+
+	/**
+	 * Deletes a temporary file, whether or not WordPress is loaded.
+	 *
+	 * @param string|null $file The file.
+	 * @return void
+	 */
+	private static function remove( ?string $file ): void {
+		if ( null === $file || ! is_file( $file ) ) {
+			return;
+		}
+		if ( function_exists( 'wp_delete_file' ) ) {
+			wp_delete_file( $file );
+		} else {
+			unlink( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- The engine outside WordPress, from its own tools.
+		}
 	}
 
 	/**

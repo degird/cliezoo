@@ -887,9 +887,8 @@ final class Uploads {
 		// asked for: skipping the others in the loop picked the same fifty
 		// every day and the local ones behind them were never cleared
 		// (G-0307).
-		$only = $copy ? $wpdb->prepare( ' AND storage_driver = %s', 'local' ) : '';
-		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, object_key, storage_driver FROM {$table} WHERE status IN ('uploading','failed') AND created_at < %s{$only} ORDER BY id LIMIT 50", gmdate( 'Y-m-d H:i:s', time() - DAY_IN_SECONDS ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table from code; the driver clause is prepared above.
-		$done = 0;
+				$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, object_key, storage_driver FROM %i WHERE status IN ('uploading','failed') AND created_at < %s AND ( %d = 0 OR storage_driver = 'local' ) ORDER BY id LIMIT 50", $table, gmdate( 'Y-m-d H:i:s', time() - DAY_IN_SECONDS ), $copy ? 1 : 0 ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+		$done         = 0;
 		foreach ( $rows as $row ) {
 			$driver = $this->drivers()->get( (string) $row['storage_driver'] );
 			// A copy of the site in Safe mode touches no storage but its own
@@ -958,13 +957,13 @@ final class Uploads {
 	public function usage(): array {
 		global $wpdb;
 		$table = $this->plugin->entities()->get( 'files' )->table();
-		$rows  = (array) $wpdb->get_results( "SELECT storage_driver, COALESCE(SUM(size), 0) AS bytes FROM {$table} WHERE status = 'ready' GROUP BY storage_driver", ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table from code.
+		$rows  = (array) $wpdb->get_results( $wpdb->prepare( "SELECT storage_driver, COALESCE(SUM(size), 0) AS bytes FROM %i WHERE status = 'ready' GROUP BY storage_driver", $table ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 		$out   = array(
 			'total'   => 0,
 			// What the site was given, in bytes; 0 means nobody set a limit,
 			// and a meter with no limit behind it is decoration.
 			'quota'   => (int) $this->plugin->settings()->get( 'storage', 'quota_gb', 0 ) * 1073741824,
-			'files'   => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table} WHERE status = 'ready'" ), // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table from code.
+			'files'   => (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM %i WHERE status = 'ready'", $table ) ), // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 			'drivers' => array(),
 		);
 		foreach ( $rows as $row ) {

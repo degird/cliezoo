@@ -23,7 +23,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Exception messages are returned as JSON by the REST layer and never printed as HTML.
-// phpcs:disable WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Tables and fragments come from code; every value is a placeholder.
+// phpcs:disable WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 
 /**
  * Messages are comments on a conversation; this is what a thread does
@@ -191,7 +191,7 @@ final class Messages {
 	 */
 	private function scheduled( Actor $actor, int $conversation_id ): array {
 		global $wpdb;
-		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$this->table()} WHERE object_type = 'conversations' AND object_id = %d AND created_by = %d AND send_at IS NOT NULL AND deleted_at IS NULL ORDER BY send_at LIMIT 50", $conversation_id, $actor->member_id ), ARRAY_A );
+		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT * FROM %i WHERE object_type = 'conversations' AND object_id = %d AND created_by = %d AND send_at IS NOT NULL AND deleted_at IS NULL ORDER BY send_at LIMIT 50", $this->table(), $conversation_id, $actor->member_id ), ARRAY_A );
 		return $this->plugin->serializer()->present_many( $this->plugin->entities()->get( 'comments' ), $rows, $actor );
 	}
 
@@ -281,9 +281,9 @@ final class Messages {
 	 */
 	public function recount( int $conversation_id ): void {
 		global $wpdb;
-		$public = (array) $wpdb->get_row( $wpdb->prepare( "SELECT COUNT(*) AS n, MAX(created_at) AS latest FROM {$this->table()} WHERE object_type = 'conversations' AND object_id = %d AND deleted_at IS NULL AND send_at IS NULL AND internal = 0", $conversation_id ), ARRAY_A );
-		$by     = $wpdb->get_var( $wpdb->prepare( "SELECT created_by FROM {$this->table()} WHERE object_type = 'conversations' AND object_id = %d AND deleted_at IS NULL AND send_at IS NULL AND internal = 0 ORDER BY created_at DESC, id DESC LIMIT 1", $conversation_id ) );
-		$any    = $wpdb->get_var( $wpdb->prepare( "SELECT MAX(created_at) FROM {$this->table()} WHERE object_type = 'conversations' AND object_id = %d AND deleted_at IS NULL AND send_at IS NULL", $conversation_id ) );
+		$public = (array) $wpdb->get_row( $wpdb->prepare( "SELECT COUNT(*) AS n, MAX(created_at) AS latest FROM %i WHERE object_type = 'conversations' AND object_id = %d AND deleted_at IS NULL AND send_at IS NULL AND internal = 0", $this->table(), $conversation_id ), ARRAY_A );
+		$by     = $wpdb->get_var( $wpdb->prepare( "SELECT created_by FROM %i WHERE object_type = 'conversations' AND object_id = %d AND deleted_at IS NULL AND send_at IS NULL AND internal = 0 ORDER BY created_at DESC, id DESC LIMIT 1", $this->table(), $conversation_id ) );
+		$any    = $wpdb->get_var( $wpdb->prepare( "SELECT MAX(created_at) FROM %i WHERE object_type = 'conversations' AND object_id = %d AND deleted_at IS NULL AND send_at IS NULL", $this->table(), $conversation_id ) );
 		$thread = $this->plugin->get( Conversations::class )->repository()->find( $conversation_id );
 		$this->plugin->get( Conversations::class )->repository()->update(
 			$conversation_id,
@@ -309,7 +309,7 @@ final class Messages {
 	public function release_scheduled(): int {
 		global $wpdb;
 		$now  = gmdate( 'Y-m-d H:i:s' );
-		$ids  = (array) $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$this->table()} WHERE send_at IS NOT NULL AND send_at <= %s AND deleted_at IS NULL ORDER BY send_at LIMIT %d", $now, self::RELEASE ) );
+		$ids  = (array) $wpdb->get_col( $wpdb->prepare( 'SELECT id FROM %i WHERE send_at IS NOT NULL AND send_at <= %s AND deleted_at IS NULL ORDER BY send_at LIMIT %d', $this->table(), $now, self::RELEASE ) );
 		$sent = 0;
 		foreach ( $ids as $id ) {
 			if ( $this->release( (int) $id ) ) {
@@ -328,7 +328,7 @@ final class Messages {
 	private function release( int $id ): bool {
 		global $wpdb;
 		$now     = gmdate( 'Y-m-d H:i:s' );
-		$claimed = $wpdb->query( $wpdb->prepare( "UPDATE {$this->table()} SET send_at = NULL, created_at = %s, updated_at = %s WHERE id = %d AND send_at IS NOT NULL AND deleted_at IS NULL", $now, $now, $id ) );
+		$claimed = $wpdb->query( $wpdb->prepare( 'UPDATE %i SET send_at = NULL, created_at = %s, updated_at = %s WHERE id = %d AND send_at IS NOT NULL AND deleted_at IS NULL', $this->table(), $now, $now, $id ) );
 		if ( 1 !== (int) $claimed ) {
 			return false;
 		}
@@ -434,11 +434,11 @@ final class Messages {
 		$replies = array();
 		if ( $tops ) {
 			$in      = implode( ',', array_fill( 0, count( $tops ), '%d' ) );
-			$replies = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$this->table()} WHERE parent_id IN ({$in})", $tops ) ) ); // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- The IN list is built from placeholders.
+			$replies = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( 'SELECT id FROM %i WHERE parent_id IN (' . implode( ',', array_fill( 0, count( $tops ), '%d' ) ) . ')', array_merge( array( $this->table() ), $tops ) ) ) );
 		}
 		$all = array_values( array_unique( array_merge( $chosen, $replies ) ) );
 		$in  = implode( ',', array_fill( 0, count( $all ), '%d' ) );
-		foreach ( (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, parent_id, files FROM {$this->table()} WHERE id IN ({$in})", $all ), ARRAY_A ) as $row ) { // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- The IN list is built from placeholders.
+		foreach ( (array) $wpdb->get_results( $wpdb->prepare( 'SELECT id, parent_id, files FROM %i WHERE id IN (' . implode( ',', array_fill( 0, count( $all ), '%d' ) ) . ')', array_merge( array( $this->table() ), $all ) ), ARRAY_A ) as $row ) {
 			foreach ( $this->plugin->get( Comments::class )->file_ids( $row ) as $file ) {
 				$files[] = $file;
 			}
@@ -446,14 +446,12 @@ final class Messages {
 				$this->plugin->service( 'comments' )->repository()->update( (int) $row['id'], array( 'parent_id' => null ) );
 			}
 		}
-		// phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- The IN list is built from placeholders.
-		$wpdb->query( $wpdb->prepare( "UPDATE {$this->table()} SET object_id = %d WHERE object_type = 'conversations' AND object_id = %d AND id IN ({$in})", array_merge( array( (int) $target['id'], (int) $from['id'] ), $all ) ) );
+		$wpdb->query( $wpdb->prepare( "UPDATE %i SET object_id = %d WHERE object_type = 'conversations' AND object_id = %d AND id IN (" . implode( ',', array_fill( 0, count( $all ), '%d' ) ) . ')', array_merge( array( $this->table(), (int) $target['id'], (int) $from['id'] ), $all ) ) );
 		if ( $files ) {
 			$table   = $this->plugin->entities()->get( 'files' )->table();
 			$fin     = implode( ',', array_fill( 0, count( $files ), '%d' ) );
 			$threads = $this->plugin->entities()->get( 'conversations' )->table();
-			// phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The IN list is built from placeholders.
-			$wpdb->query( $wpdb->prepare( "UPDATE {$table} f JOIN {$threads} cv ON cv.id = %d SET f.object_id = cv.id, f.client_id = cv.client_id, f.project_id = cv.project_id WHERE f.object_type = 'conversations' AND f.object_id = %d AND f.id IN ({$fin})", array_merge( array( (int) $target['id'], (int) $from['id'] ), $files ) ) );
+			$wpdb->query( $wpdb->prepare( "UPDATE %i f JOIN %i cv ON cv.id = %d SET f.object_id = cv.id, f.client_id = cv.client_id, f.project_id = cv.project_id WHERE f.object_type = 'conversations' AND f.object_id = %d AND f.id IN (" . implode( ',', array_fill( 0, count( $files ), '%d' ) ) . ')', array_merge( array( $table, $threads, (int) $target['id'], (int) $from['id'] ), $files ) ) );
 		}
 		$this->recount( (int) $from['id'] );
 		$this->recount( (int) $target['id'] );
@@ -549,8 +547,7 @@ final class Messages {
 		}
 		$table = $this->plugin->entities()->get( 'reactions' )->table();
 		$in    = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
-		// phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The IN list is built from placeholders.
-		$rows  = (array) $wpdb->get_results( $wpdb->prepare( "SELECT object_id, emoji, member_id FROM {$table} WHERE object_type = 'comments' AND object_id IN ({$in}) ORDER BY id", $ids ), ARRAY_A );
+		$rows  = (array) $wpdb->get_results( $wpdb->prepare( "SELECT object_id, emoji, member_id FROM %i WHERE object_type = 'comments' AND object_id IN (" . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ') ORDER BY id', array_merge( array( $table ), $ids ) ), ARRAY_A );
 		$names = $this->plugin->service( 'members' )->repository()->refs( array_map( static fn( array $row ): int => (int) $row['member_id'], $rows ) );
 		$out   = array();
 		foreach ( $rows as $row ) {
@@ -629,18 +626,15 @@ final class Messages {
 			$args    = array_merge( $args, $scope[1] );
 		}
 		$threads = $this->plugin->entities()->get( 'conversations' )->table();
-		$sql     = "SELECT t.id, t.uid, t.title FROM {$threads} t WHERE " . implode( ' AND ', $where ) . ' ORDER BY t.last_activity DESC LIMIT 20';
-		$found   = (array) $wpdb->get_results( $args ? $wpdb->prepare( $sql, $args ) : $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Prepared when it has values; otherwise it has none.
+		$found   = (array) $wpdb->get_results( $wpdb->prepare( 'SELECT t.id, t.uid, t.title FROM %i t WHERE ' . implode( ' AND ', $where ) . ' ORDER BY t.last_activity DESC LIMIT 20', array_merge( array( $threads ), $args ) ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.NotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 		$titles  = array();
 		foreach ( $found as $thread ) {
 			$titles[ (int) $thread['id'] ] = $thread;
 		}
 		$messages = array();
 		if ( $titles ) {
-			$list   = implode( ',', array_fill( 0, count( $titles ), '%d' ) );
-			$hidden = $actor->is_client() ? ' AND internal = 0' : '';
-			// phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The IN list is built from placeholders.
-			$rows  = (array) $wpdb->get_results( $wpdb->prepare( "SELECT object_id, body, internal, created_by, created_at FROM {$this->table()} WHERE object_type = 'conversations' AND object_id IN ({$list}) AND deleted_at IS NULL AND send_at IS NULL{$hidden} ORDER BY created_at DESC LIMIT %d", array_merge( array_keys( $titles ), array( $limit ) ) ), ARRAY_A );
+			$list  = implode( ',', array_fill( 0, count( $titles ), '%d' ) );
+			$rows  = (array) $wpdb->get_results( $wpdb->prepare( "SELECT object_id, body, internal, created_by, created_at FROM %i WHERE object_type = 'conversations' AND object_id IN (" . implode( ',', array_fill( 0, count( $titles ), '%d' ) ) . ') AND deleted_at IS NULL AND send_at IS NULL AND ( %d = 0 OR internal = 0 ) ORDER BY created_at DESC LIMIT %d', array_merge( array( $this->table() ), array_keys( $titles ), array( $actor->is_client() ? 1 : 0, $limit ) ) ), ARRAY_A );
 			$names = $this->plugin->service( 'members' )->repository()->refs( array_map( static fn( array $row ): int => (int) $row['created_by'], $rows ) );
 			foreach ( $rows as $row ) {
 				$messages[] = array(

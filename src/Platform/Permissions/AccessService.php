@@ -26,7 +26,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * members (user / client company / team) with object roles, inheritance from
  * the project, "who has access and why", access inventory and bulk revoke.
  *
- * phpcs:disable WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+ * phpcs:disable WordPress.DB.DirectDatabaseQuery
  */
 final class AccessService {
 
@@ -123,7 +123,7 @@ final class AccessService {
 	 */
 	public function members_of( string $type, int $id, string $source ): array {
 		global $wpdb;
-		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT principal_type, principal_id, role FROM {$this->table()} WHERE object_type = %s AND object_id = %d ORDER BY id", $type, $id ), ARRAY_A );
+		$rows = (array) $wpdb->get_results( $wpdb->prepare( 'SELECT principal_type, principal_id, role FROM %i WHERE object_type = %s AND object_id = %d ORDER BY id', $this->table(), $type, $id ), ARRAY_A );
 		$ids  = array(
 			'user'   => array(),
 			'client' => array(),
@@ -174,7 +174,7 @@ final class AccessService {
 		}
 		$table = $this->plugin->entities()->get( 'members' )->table();
 		$in    = implode( ',', array_fill( 0, count( $member_ids ), '%d' ) );
-		$rows  = (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, email, kind FROM {$table} WHERE id IN ({$in})", $member_ids ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Prepared above; table from the entity.
+		$rows  = (array) $wpdb->get_results( $wpdb->prepare( 'SELECT id, email, kind FROM %i WHERE id IN (' . implode( ',', array_fill( 0, count( $member_ids ), '%d' ) ) . ')', array_merge( array( $table ), $member_ids ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 		$out   = array();
 		foreach ( $rows as $row ) {
 			$out[ (int) $row['id'] ] = array(
@@ -188,7 +188,7 @@ final class AccessService {
 		// the people on this list only — never the whole address book.
 		if ( $this->plugin->entities()->has( 'contacts' ) ) {
 			$contacts = $this->plugin->entities()->get( 'contacts' )->table();
-			$rows     = (array) $wpdb->get_results( $wpdb->prepare( "SELECT uid, member_id, portal_status FROM {$contacts} WHERE member_id IN ({$in}) AND deleted_at IS NULL", $member_ids ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Prepared above; table from the entity.
+			$rows     = (array) $wpdb->get_results( $wpdb->prepare( 'SELECT uid, member_id, portal_status FROM %i WHERE member_id IN (' . implode( ',', array_fill( 0, count( $member_ids ), '%d' ) ) . ') AND deleted_at IS NULL', array_merge( array( $contacts ), $member_ids ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 			foreach ( $rows as $contact ) {
 				$member = (int) $contact['member_id'];
 				if ( isset( $out[ $member ] ) ) {
@@ -406,7 +406,8 @@ final class AccessService {
 		$now = gmdate( 'Y-m-d H:i:s' );
 		$wpdb->query(
 			$wpdb->prepare(
-				"INSERT INTO {$this->table()} (object_type, object_id, principal_type, principal_id, role, invited_by, created_by, created_at, updated_at) VALUES (%s, %d, %s, %d, %s, %d, %d, %s, %s) ON DUPLICATE KEY UPDATE role = VALUES(role), updated_at = VALUES(updated_at)",
+				'INSERT INTO %i (object_type, object_id, principal_type, principal_id, role, invited_by, created_by, created_at, updated_at) VALUES (%s, %d, %s, %d, %s, %d, %d, %s, %s) ON DUPLICATE KEY UPDATE role = VALUES(role), updated_at = VALUES(updated_at)',
+				$this->table(),
 				$type,
 				$id,
 				$principal_type,
@@ -435,7 +436,7 @@ final class AccessService {
 	 */
 	public function copy( string $type, int $from, int $to, int $by = 0, bool $staff_only = false ): int {
 		global $wpdb;
-		$rows    = (array) $wpdb->get_results( $wpdb->prepare( "SELECT principal_type, principal_id, role FROM {$this->table()} WHERE object_type = %s AND object_id = %d", $type, $from ), ARRAY_A );
+		$rows    = (array) $wpdb->get_results( $wpdb->prepare( 'SELECT principal_type, principal_id, role FROM %i WHERE object_type = %s AND object_id = %d', $this->table(), $type, $from ), ARRAY_A );
 		$members = $this->plugin->service( 'members' )->repository();
 		$copied  = 0;
 		foreach ( $rows as $row ) {
@@ -503,7 +504,7 @@ final class AccessService {
 		}
 		global $wpdb;
 		$principal_id = $this->principal_id( $actor, $principal_type, $principal_uid );
-		$rows         = (array) $wpdb->get_results( $wpdb->prepare( "SELECT object_type, object_id, role FROM {$this->table()} WHERE principal_type = %s AND principal_id = %d ORDER BY object_type, object_id", $principal_type, $principal_id ), ARRAY_A );
+		$rows         = (array) $wpdb->get_results( $wpdb->prepare( 'SELECT object_type, object_id, role FROM %i WHERE principal_type = %s AND principal_id = %d ORDER BY object_type, object_id', $this->table(), $principal_type, $principal_id ), ARRAY_A );
 		$ids          = array();
 		foreach ( $rows as $row ) {
 			$ids[ (string) $row['object_type'] ][] = (int) $row['object_id'];

@@ -171,6 +171,7 @@ final class Plugin {
 		if ( is_admin() ) {
 			( new Admin\AdminPage( $this ) )->register();
 			Admin\PluginLinks::hooks();
+			add_action( 'admin_notices', array( Migrator::class, 'problem_notice' ) );
 		}
 		Actions\Abilities::hooks( $this );
 		add_action( 'init', array( $this, 'maybe_upgrade' ), 5 );
@@ -202,6 +203,11 @@ final class Plugin {
 		if ( ! $developing && get_option( 'cliezoo_version' ) === CLIEZOO_VERSION && ! apply_filters( 'cliezoo_force_migrations', false ) ) {
 			return;
 		}
+		// A table that could not be made is tried again, but not on every
+		// request: a database that refuses CREATE TABLE refuses it for a while.
+		if ( false !== get_transient( self::MIGRATION_RETRY ) ) {
+			return;
+		}
 		// One request migrates; the rest carry on. Without this every request
 		// that arrived after an update and before the first one finished ran
 		// the whole thing too — a dozen ALTER TABLEs queued behind each other,
@@ -211,7 +217,23 @@ final class Plugin {
 			return;
 		}
 		try {
-			$this->migrate();
+			$deadline = self::setup_deadline();
+			if ( false === get_option( 'cliezoo_installed_at' ) ) {
+				// A site of a network that activation had no time left for.
+				$report = Installer::install_site( $deadline );
+			} else {
+				$report = $this->migrate( $deadline );
+			}
+			if ( ! empty( $report['pending'] ) && empty( $report['failed'] ) ) {
+				// Out of time, not out of luck: the next request goes on.
+				return;
+			}
+			if ( ! empty( $report['failed'] ) ) {
+				// The version is not recorded, so a later request tries
+				// again; the admin notice says what is wrong meanwhile.
+				set_transient( self::MIGRATION_RETRY, 1, 5 * MINUTE_IN_SECONDS );
+				return;
+			}
 			update_option( 'cliezoo_version', CLIEZOO_VERSION );
 			/**
 			 * Every module's tables are those of the running code. An add-on
@@ -219,6 +241,7 @@ final class Plugin {
 			 * records its own version here.
 			 */
 			do_action( 'cliezoo_migrated' );
+			Installer::installed( $this );
 		} finally {
 			delete_option( self::MIGRATION_LOCK );
 		}
@@ -228,6 +251,11 @@ final class Plugin {
 	 * The option that says a migration is under way.
 	 */
 	public const MIGRATION_LOCK = 'cliezoo_migrating';
+
+	/**
+	 * The transient that holds off the next try after tables could not be made.
+	 */
+	public const MIGRATION_RETRY = 'cliezoo_migration_retry';
 
 	/**
 	 * Takes the migration lock, or says somebody else has it.
@@ -251,12 +279,55 @@ final class Plugin {
 	}
 
 	/**
+	 * When setup that a person is waiting for has to stop, to go on with the
+	 * next request.
+	 *
+	 * Activation makes every table at once. That takes a second or two on an
+	 * ordinary server, but on a very slow one it could run into the server's
+	 * own time limit, which ends the request half way. WP-CLI has no limit.
+	 *
+	 * @return float|null Unix time (microtime), or null for no limit.
+	 */
+	public static function setup_deadline(): ?float {
+		if ( defined( 'WP_CLI' ) && WP_CLI ) {
+			return null;
+		}
+		$allowed = (int) ini_get( 'max_execution_time' );
+		$seconds = $allowed > 0 ? min( self::SETUP_SECONDS, max( 3, intdiv( $allowed, 2 ) ) ) : self::SETUP_SECONDS;
+		/**
+		 * How many seconds of one request Cliezoo's database setup may take.
+		 *
+		 * @param int $seconds Seconds.
+		 */
+		return microtime( true ) + max( 1, (int) apply_filters( 'cliezoo_setup_seconds', $seconds ) );
+	}
+
+	/**
+	 * Seconds of one request setup takes at most, unless the server allows less.
+	 */
+	private const SETUP_SECONDS = 15;
+
+	/**
 	 * Installs/updates tables and runs data migrations for every registered module.
 	 *
-	 * @return array{created: string[], migrated: string[]}
+	 * @param float|null $deadline When to stop and leave the rest to the next run (null: finish).
+	 * @return array{created: string[], migrated: string[], failed: string[], pending: bool}
 	 */
-	public function migrate(): array {
-		$report = $this->migrator()->run( $this->modules()->all() );
+	public function migrate( ?float $deadline = null ): array {
+		// Action Scheduler's tables first: migrations queue work of their own.
+		$jobs   = \Cliezoo\Infrastructure\Jobs\Jobs::ensure_tables();
+		$report = $this->migrator()->run( $this->modules()->all(), $deadline );
+		if ( $jobs ) {
+			$problem          = get_option( Migrator::PROBLEM_OPTION );
+			$error            = is_array( $problem ) && '' !== (string) ( $problem['error'] ?? '' ) ? (string) $problem['error'] : \Cliezoo\Infrastructure\Jobs\Jobs::$last_error;
+			$report['failed'] = array_merge( $jobs, $report['failed'] );
+			Migrator::remember( $report['failed'], $error );
+		}
+		if ( $report['pending'] || ! empty( $report['failed'] ) ) {
+			// What listens here seeds rows into these tables: with some of
+			// them missing it would only fail, so it waits for the next try.
+			return $report;
+		}
 		/**
 		 * Tables and migrations are up to date (seed defaults here; must be idempotent).
 		 *

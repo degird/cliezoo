@@ -65,8 +65,8 @@ final class EraseAll {
 		$counts = array();
 		$total  = 0;
 		foreach ( $this->plugin->entities()->all() as $name => $entity ) {
-			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The table name comes from the entity registry.
-			$many = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$entity->table()}" );
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Cliezoo's own tables.
+			$many = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i', $entity->table() ) );
 			if ( $many > 0 ) {
 				$counts[ (string) $name ] = $many;
 				$total                   += $many;
@@ -111,8 +111,8 @@ final class EraseAll {
 		$emptied = array();
 		foreach ( $this->plugin->entities()->all() as $name => $entity ) {
 			$table = $entity->table();
-			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The table name comes from the entity registry; this is the tool whose whole job is emptying them.
-			$wpdb->query( "DELETE FROM {$table}" );
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Cliezoo's own tables.
+			$wpdb->query( $wpdb->prepare( 'DELETE FROM %i', $table ) );
 			$emptied[] = (string) $name;
 		}
 

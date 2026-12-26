@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Every list goes through a Policy scope fragment passed in by the caller,
  * so there is no unscoped list path (Blueprint §8.7).
  *
- * phpcs:disable WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+ * phpcs:disable WordPress.DB.DirectDatabaseQuery
  * Table and column names come from entity definitions in code; all values use placeholders.
  */
 final class Repository {
@@ -38,6 +38,11 @@ final class Repository {
 	 * level is another term in an ORDER BY the index cannot help with.
 	 */
 	public const SORT_LEVELS = 3;
+
+	/**
+	 * Rows one INSERT of insert_many() carries at most.
+	 */
+	public const INSERT_ROWS = 100;
 
 	/**
 	 * Entity.
@@ -83,12 +88,23 @@ final class Repository {
 	}
 
 	/**
-	 * Comma-separated column list with the table alias.
+	 * A placeholder for each column of the entity, for a SELECT list. The
+	 * names themselves are bound with source().
 	 *
-	 * @return string
+	 * @return string "t.%i, t.%i, …"
 	 */
 	private function select(): string {
-		return implode( ', ', array_map( static fn( string $c ): string => 't.' . $c, $this->entity->columns() ) );
+		return implode( ', ', array_fill( 0, count( $this->entity->columns() ), 't.%i' ) );
+	}
+
+	/**
+	 * What "SELECT {select()} FROM %i t" is given: the entity's columns, then
+	 * its table.
+	 *
+	 * @return string[]
+	 */
+	private function source(): array {
+		return array_merge( array_values( $this->entity->columns() ), array( $this->entity->table() ) );
 	}
 
 	/**
@@ -99,8 +115,7 @@ final class Repository {
 	 */
 	public function find( int $id ): ?array {
 		global $wpdb;
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-		$row = $wpdb->get_row( $wpdb->prepare( "SELECT {$this->select()} FROM {$this->entity->table()} t WHERE t.id = %d", $id ), ARRAY_A );
+		$row = $wpdb->get_row( $wpdb->prepare( "SELECT {$this->select()} FROM %i t WHERE t.id = %d", array_merge( $this->source(), array( $id ) ) ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 		return $row ? $row : null;
 	}
 
@@ -115,8 +130,7 @@ final class Repository {
 		if ( ! $this->entity->public || ! Ulid::valid( $uid ) ) {
 			return null;
 		}
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-		$row = $wpdb->get_row( $wpdb->prepare( "SELECT {$this->select()} FROM {$this->entity->table()} t WHERE t.uid = %s", $uid ), ARRAY_A );
+		$row = $wpdb->get_row( $wpdb->prepare( "SELECT {$this->select()} FROM %i t WHERE t.uid = %s", array_merge( $this->source(), array( $uid ) ) ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 		return $row ? $row : null;
 	}
 
@@ -132,9 +146,7 @@ final class Repository {
 		if ( ! $ids ) {
 			return array();
 		}
-		$placeholders = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT {$this->select()} FROM {$this->entity->table()} t WHERE t.id IN ({$placeholders})", $ids ), ARRAY_A );
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT {$this->select()} FROM %i t WHERE t.id IN (" . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')', array_merge( $this->source(), $ids ) ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 		$out  = array();
 		foreach ( (array) $rows as $row ) {
 			$out[ (int) $row['id'] ] = $row;
@@ -164,15 +176,13 @@ final class Repository {
 		// "the card after the last one" became "the card after the first".
 		$dir   = str_starts_with( $order, '-' ) ? 'DESC' : 'ASC';
 		$order = $this->entity->has_column( ltrim( $order, '-' ) ) ? ltrim( $order, '-' ) : 'id';
-		$query = "SELECT {$this->select()} FROM {$this->entity->table()} t WHERE {$sql} ORDER BY t.{$order} {$dir}, t.id ASC";
+		$query = "SELECT {$this->select()} FROM %i t WHERE {$sql} ORDER BY t.%i {$dir}, t.id ASC";
+		$args  = array_merge( $this->source(), $args, array( $order ) );
 		if ( $limit > 0 ) {
-			$query .= ' LIMIT ' . (int) $limit;
-			if ( $offset > 0 ) {
-				$query .= ' OFFSET ' . (int) $offset;
-			}
+			$query .= ' LIMIT %d OFFSET %d';
+			$args   = array_merge( $args, array( $limit, max( 0, $offset ) ) );
 		}
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-		$rows = $args ? $wpdb->get_results( $wpdb->prepare( $query, $args ), ARRAY_A ) : $wpdb->get_results( $query, ARRAY_A );
+		$rows = $wpdb->get_results( $wpdb->prepare( $query, $args ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.NotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 		return (array) $rows;
 	}
 
@@ -194,8 +204,7 @@ final class Repository {
 		} elseif ( ! $trashed && $this->entity->soft_delete ) {
 			$sql .= ' AND t.deleted_at IS NULL';
 		}
-		$query = "SELECT {$this->select()} FROM {$this->entity->table()} t WHERE {$sql} ORDER BY t.id ASC LIMIT %d";
-		$rows  = $wpdb->get_results( $wpdb->prepare( $query, $after, max( 1, $limit ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and columns come from the entity definition.
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT {$this->select()} FROM %i t WHERE {$sql} ORDER BY t.id ASC LIMIT %d", array_merge( $this->source(), array( $after, max( 1, $limit ) ) ) ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 		return (array) $rows;
 	}
 
@@ -225,16 +234,18 @@ final class Repository {
 				throw new \InvalidArgumentException( esc_html( "Unknown column {$column}" ) );
 			}
 			if ( null === $value ) {
-				$parts[] = "t.{$column} IS NULL";
+				$parts[] = 't.%i IS NULL';
+				$args[]  = $column;
 			} elseif ( is_array( $value ) ) {
 				if ( ! $value ) {
 					$parts[] = '1=0';
 					continue;
 				}
-				$parts[] = "t.{$column} IN (" . implode( ',', array_fill( 0, count( $value ), is_int( reset( $value ) ) ? '%d' : '%s' ) ) . ')';
-				$args    = array_merge( $args, array_values( $value ) );
+				$parts[] = 't.%i IN (' . implode( ',', array_fill( 0, count( $value ), is_int( reset( $value ) ) ? '%d' : '%s' ) ) . ')';
+				$args    = array_merge( $args, array( $column ), array_values( $value ) );
 			} else {
-				$parts[] = "t.{$column} = " . ( is_int( $value ) || is_bool( $value ) ? '%d' : '%s' );
+				$parts[] = 't.%i = ' . ( is_int( $value ) || is_bool( $value ) ? '%d' : '%s' );
+				$args[]  = $column;
 				$args[]  = is_bool( $value ) ? (int) $value : $value;
 			}
 		}
@@ -271,6 +282,54 @@ final class Repository {
 		}
 		$data['id'] = (int) $wpdb->insert_id;
 		return $reread ? (array) $this->find( $data['id'] ) : $data;
+	}
+
+	/**
+	 * Inserts many rows in as few statements as they fit in (seeds, imports
+	 * by code). Adds uids and timestamps; nothing is read back.
+	 *
+	 * One statement for a hundred rows costs the database about what one row
+	 * does, where a statement each made installing the plugin slow on a slow
+	 * server.
+	 *
+	 * @param array<int, array<string, mixed>> $rows Rows (column => value, already validated), all with the same columns.
+	 * @return int Rows inserted.
+	 * @throws \RuntimeException On database errors.
+	 */
+	public function insert_many( array $rows ): int {
+		global $wpdb;
+		$now  = gmdate( 'Y-m-d H:i:s' );
+		$done = 0;
+		foreach ( array_chunk( $rows, self::INSERT_ROWS ) as $chunk ) {
+			$columns = array();
+			$groups  = array();
+			$values  = array();
+			foreach ( $chunk as $row ) {
+				if ( $this->entity->public && empty( $row['uid'] ) ) {
+					$row['uid'] = Ulid::generate();
+				}
+				$row['created_at'] = $row['created_at'] ?? $now;
+				$row['updated_at'] = $now;
+				$row               = $this->only_columns( $row );
+				$columns           = $columns ? $columns : array_keys( $row );
+				if ( array_keys( $row ) !== $columns ) {
+					throw new \RuntimeException( 'Rows inserted together need the same columns.' );
+				}
+				$holes = array();
+				foreach ( array_combine( $columns, $this->formats( $row ) ) as $column => $format ) {
+					$holes[] = null === $row[ $column ] ? 'NULL' : $format;
+					if ( null !== $row[ $column ] ) {
+						$values[] = $row[ $column ];
+					}
+				}
+				$groups[] = '(' . implode( ', ', $holes ) . ')';
+			}
+			if ( false === $wpdb->query( $wpdb->prepare( 'INSERT INTO %i (' . implode( ', ', array_fill( 0, count( $columns ), '%i' ) ) . ') VALUES ' . implode( ', ', $groups ), array_merge( array( $this->entity->table() ), $columns, $values ) ) ) ) { // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+				throw new \RuntimeException( 'Could not save the records.' );
+			}
+			$done += count( $chunk );
+		}
+		return $done;
 	}
 
 	/**
@@ -339,9 +398,7 @@ final class Repository {
 		if ( ! $uids ) {
 			return array();
 		}
-		$placeholders = implode( ',', array_fill( 0, count( $uids ), '%s' ) );
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-		return array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$this->entity->table()} WHERE uid IN ({$placeholders})", $uids ) ) );
+		return array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( 'SELECT id FROM %i WHERE uid IN (' . implode( ',', array_fill( 0, count( $uids ), '%s' ) ) . ')', array_merge( array( $this->entity->table() ), $uids ) ) ) );
 	}
 
 	/**
@@ -356,17 +413,17 @@ final class Repository {
 		if ( ! $ids || ! $this->entity->public ) {
 			return array();
 		}
-		$title  = $this->entity->has_column( $this->entity->title_field ) ? 't.' . $this->entity->title_field : "''";
-		$number = '' !== $this->entity->series ? 't.number' : 'NULL';
-		$in     = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT t.id, t.uid, {$title} AS label, {$number} AS number FROM {$this->entity->table()} t WHERE t.id IN ({$in})", $ids ), ARRAY_A );
-		$out  = array();
+		// What an entity does not have reads as empty: its id is asked for
+		// instead, and not used.
+		$titled   = $this->entity->has_column( $this->entity->title_field );
+		$numbered = '' !== $this->entity->series;
+		$rows     = $wpdb->get_results( $wpdb->prepare( 'SELECT t.id, t.uid, t.%i AS label, t.%i AS number FROM %i t WHERE t.id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')', array_merge( array( $titled ? $this->entity->title_field : 'id', $numbered ? 'number' : 'id', $this->entity->table() ), $ids ) ), ARRAY_A );
+		$out      = array();
 		foreach ( (array) $rows as $row ) {
 			$out[ (int) $row['id'] ] = array(
 				'uid'    => (string) $row['uid'],
-				'label'  => (string) $row['label'],
-				'number' => null === $row['number'] ? null : (string) $row['number'],
+				'label'  => $titled ? (string) $row['label'] : '',
+				'number' => ! $numbered || null === $row['number'] ? null : (string) $row['number'],
 			);
 		}
 		return $out;
@@ -401,8 +458,8 @@ final class Repository {
 				$offset = max( 0, (int) ( $cursor['o'] ?? 0 ) );
 			} else {
 				$cmp         = $desc ? '<' : '>';
-				$cursor_sql  = " AND (t.{$column} {$cmp} %s OR (t.{$column} = %s AND t.id {$cmp} %d))";
-				$cursor_args = array( (string) $cursor['v'], (string) $cursor['v'], (int) $cursor['i'] );
+				$cursor_sql  = " AND (t.%i {$cmp} %s OR (t.%i = %s AND t.id {$cmp} %d))";
+				$cursor_args = array( $column, (string) $cursor['v'], $column, (string) $cursor['v'], (int) $cursor['i'] );
 			}
 		}
 		$dir = $desc ? 'DESC' : 'ASC';
@@ -413,19 +470,21 @@ final class Repository {
 		// already puts them at the end. Nullable columns page by offset, so
 		// this cannot disagree with a cursor.
 		// Each level of a multi-level sort follows the same rule.
-		$order = array();
+		$order      = array();
+		$order_args = array();
 		foreach ( $specs as $spec ) {
 			list( $by, $down, $not_null ) = $spec;
 			if ( ! $not_null && ! $down ) {
-				$order[] = "t.{$by} IS NULL";
+				$order[]      = 't.%i IS NULL';
+				$order_args[] = $by;
 			}
-			$order[] = "t.{$by} " . ( $down ? 'DESC' : 'ASC' );
+			$order[]      = $down ? 't.%i DESC' : 't.%i ASC';
+			$order_args[] = $by;
 		}
 		$order_sql = implode( ', ', $order );
-		$sql       = "SELECT {$this->select()} FROM {$this->entity->table()} t WHERE {$where_sql}{$cursor_sql} ORDER BY {$order_sql}, t.id {$dir} LIMIT %d OFFSET %d";
+		$sql       = "SELECT {$this->select()} FROM %i t WHERE {$where_sql}{$cursor_sql} ORDER BY {$order_sql}, t.id {$dir} LIMIT %d OFFSET %d";
 		$started   = microtime( true );
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-		$rows = (array) $wpdb->get_results( $wpdb->prepare( $sql, array_merge( $args, $cursor_args, array( $limit + 1, $offset ) ) ), ARRAY_A );
+		$rows      = (array) $wpdb->get_results( $wpdb->prepare( $sql, array_merge( $this->source(), $args, $cursor_args, $order_args, array( $limit + 1, $offset ) ) ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.NotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 		$this->watch_the_clock( $sql, $started );
 		$more = count( $rows ) > $limit;
 		$rows = array_slice( $rows, 0, $limit );
@@ -484,10 +543,9 @@ final class Repository {
 			throw new QueryException( __( 'Unknown column to add up.', 'cliezoo' ) );
 		}
 		list( $where_sql, $args ) = $this->where_clause( $query, $scope );
-		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- The table and the column come from the entity definition; every value is a placeholder.
-		$sql = "SELECT COALESCE(SUM(t.{$column}), 0) FROM {$this->entity->table()} t WHERE {$where_sql}";
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- As above.
-		return (int) ( $args ? $wpdb->get_var( $wpdb->prepare( $sql, $args ) ) : $wpdb->get_var( $sql ) );
+		$args                     = array_merge( array( $column, $this->entity->table() ), $args );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COALESCE(SUM(t.%i), 0) FROM %i t WHERE {$where_sql}", $args ) ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 	}
 
 	/**
@@ -506,15 +564,14 @@ final class Repository {
 			throw new QueryException( __( 'Unknown roll-up column.', 'cliezoo' ) );
 		}
 		list( $where_sql, $args ) = $this->where_clause( $query, $scope );
-		$sum_sql                  = '' !== $sum ? "SUM(t.{$sum})" : '0';
-		$sql                      = "SELECT t.{$group_by} AS g, COUNT(*) AS c, {$sum_sql} AS s FROM {$this->entity->table()} t WHERE {$where_sql} GROUP BY t.{$group_by}";
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-		$rows = $args ? $wpdb->get_results( $wpdb->prepare( $sql, $args ), ARRAY_A ) : $wpdb->get_results( $sql, ARRAY_A );
+		// Nothing to add up: the id is, and is not used.
+		$args = array_merge( array( $group_by, '' !== $sum ? $sum : 'id', $this->entity->table() ), $args, array( $group_by ) );
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT t.%i AS g, COUNT(*) AS c, SUM(t.%i) AS s FROM %i t WHERE {$where_sql} GROUP BY t.%i", $args ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 		$out  = array();
 		foreach ( (array) $rows as $row ) {
 			$out[ (string) $row['g'] ] = array(
 				'count' => (int) $row['c'],
-				'sum'   => (int) $row['s'],
+				'sum'   => '' !== $sum ? (int) $row['s'] : 0,
 			);
 		}
 		return $out;
@@ -699,9 +756,8 @@ final class Repository {
 	 */
 	private function count_where( string $where_sql, array $args ): int {
 		global $wpdb;
-		$sql = "SELECT COUNT(*) FROM {$this->entity->table()} t WHERE {$where_sql}";
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-		return (int) ( $args ? $wpdb->get_var( $wpdb->prepare( $sql, $args ) ) : $wpdb->get_var( $sql ) );
+		$args = array_merge( array( $this->entity->table() ), $args );
+		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM %i t WHERE {$where_sql}", $args ) ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 	}
 
 	/**

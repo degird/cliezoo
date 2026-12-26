@@ -1,6 +1,6 @@
 <?php
 /**
- * Stripe: cards, Apple Pay, Google Pay and Link.
+ * Payments through Stripe Checkout: cards, Apple Pay, Google Pay and Link.
  *
  * @package Cliezoo
  */
@@ -21,6 +21,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 /**
  * A Checkout Session is made on Stripe and the client is sent to it.
  *
+ * Cliezoo's own driver: it calls Stripe's REST API with the WordPress HTTP
+ * API. Stripe's PHP library is not used or included.
+ *
  * Nothing about the card is ever typed into this plugin, and no card detail
  * passes through the site. That is not caution for its own sake: the moment
  * a card number touches this server, the studio running it inherits a
@@ -30,7 +33,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * and what the plugin already holds, so nothing is converted on the way and
  * nothing can be lost to a float.
  */
-final class Stripe implements Gateway, RefundsPayments, ConfirmsOnReturn {
+final class StripeCheckout implements Gateway, RefundsPayments, ConfirmsOnReturn {
 
 	private const API = 'https://api.stripe.com/v1/';
 

@@ -168,10 +168,8 @@ final class WorkspaceExport {
 	private function rows_of( string $table ): array {
 		global $wpdb;
 
-		$sql = "SELECT * FROM {$table} ORDER BY id ASC LIMIT " . (int) self::PER_TABLE; // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- The table name comes from the entity registry.
-
-		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter -- An export reads every row by design.
-		return (array) $wpdb->get_results( $sql, ARRAY_A );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Cliezoo's own tables.
+		return (array) $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM %i ORDER BY id ASC LIMIT %d', $table, self::PER_TABLE ), ARRAY_A );
 	}
 
 	/**

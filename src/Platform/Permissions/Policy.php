@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * (general access mode, memberships, inheritance from the project) + client
  * company scoping. Lists use scope(); single records use can().
  *
- * phpcs:disable WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+ * phpcs:disable WordPress.DB.DirectDatabaseQuery
  * Table names come from entity definitions; values are placeholders.
  */
 final class Policy {
@@ -431,9 +431,7 @@ final class Policy {
 		if ( '1=0' === $scope[0] ) {
 			return false;
 		}
-		$sql = "SELECT 1 FROM {$entity->table()} t WHERE t.id = %d AND ({$scope[0]})";
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-		return (bool) $wpdb->get_var( $wpdb->prepare( $sql, array_merge( array( (int) $row['id'] ), $scope[1] ) ) );
+		return (bool) $wpdb->get_var( $wpdb->prepare( "SELECT 1 FROM %i t WHERE t.id = %d AND ({$scope[0]})", array_merge( array( $entity->table(), (int) $row['id'] ), $scope[1] ) ) ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 	}
 
 	/**
@@ -720,7 +718,7 @@ final class Policy {
 			$who .= " OR ( principal_type = 'team' AND principal_id IN (" . implode( ',', array_fill( 0, count( $actor->team_ids ), '%d' ) ) . ') )';
 			$args = array_merge( $args, array_map( 'intval', $actor->team_ids ) );
 		}
-		$roles = (array) $wpdb->get_col( $wpdb->prepare( "SELECT role FROM {$access} WHERE object_type = %s AND object_id = %d AND ( {$who} )", $args ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table from the prefix; every value is a placeholder, passed as one array.
+		$roles = (array) $wpdb->get_col( $wpdb->prepare( "SELECT role FROM %i WHERE object_type = %s AND object_id = %d AND ( {$who} )", array_merge( array( $access ), $args ) ) ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 		$best  = null;
 		foreach ( $roles as $role ) {
 			$rank = array_search( (string) $role, self::OBJECT_ROLES, true );

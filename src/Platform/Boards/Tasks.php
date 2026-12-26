@@ -1158,20 +1158,23 @@ final class Tasks {
 			}
 			$who = (int) $person['id'];
 		}
-		$tasks    = $this->plugin->entities()->get( 'tasks' )->table();
-		$people   = $this->plugin->entities()->get( 'task_assignees' )->table();
-		$limit    = max( 1, min( self::BULK, $limit ) );
-		$finished = $done ? '' : ' AND t.completed_at IS NULL';
+		$tasks  = $this->plugin->entities()->get( 'tasks' )->table();
+		$people = $this->plugin->entities()->get( 'task_assignees' )->table();
+		$limit  = max( 1, min( self::BULK, $limit ) );
 		// Mine is put on me or mine to answer for, as "assigned to me" reads
 		// it everywhere else; a task only watched was listed too (F-0192).
-		$sql = $wpdb->prepare(
-			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table names from the entity definitions; every value is a placeholder.
-			"SELECT t.* FROM {$tasks} t WHERE t.deleted_at IS NULL AND t.archived_at IS NULL AND t.parent_id IS NULL{$finished} AND ( t.owner_id = %d OR EXISTS ( SELECT 1 FROM {$people} a WHERE a.task_id = t.id AND a.member_id = %d AND a.role = 'assignee' ) ) ORDER BY t.due_date IS NULL, t.due_date, t.id LIMIT %d",
-			$who,
-			$who,
-			$limit
-		);
-		$rows = (array) $wpdb->get_results( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Prepared above.
+		$rows = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				"SELECT t.* FROM %i t WHERE t.deleted_at IS NULL AND t.archived_at IS NULL AND t.parent_id IS NULL AND ( %d = 1 OR t.completed_at IS NULL ) AND ( t.owner_id = %d OR EXISTS ( SELECT 1 FROM %i a WHERE a.task_id = t.id AND a.member_id = %d AND a.role = 'assignee' ) ) ORDER BY t.due_date IS NULL, t.due_date, t.id LIMIT %d",
+				$tasks,
+				$done ? 1 : 0,
+				$who,
+				$people,
+				$who,
+				$limit
+			),
+			ARRAY_A
+		); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 
 		// Being named on a task is not permission to read it: somebody can
 		// be left on a card whose board was later closed to them.
@@ -1213,13 +1216,18 @@ final class Tasks {
 		if ( ! $ids ) {
 			return array();
 		}
-		$in    = implode( ',', $ids );
 		$extra = array();
 
 		$people = $this->plugin->entities()->get( 'task_assignees' )->table();
 		$member = $this->plugin->entities()->get( 'members' )->table();
-		$sql    = "SELECT a.task_id, a.role, m.uid, m.name FROM {$people} a INNER JOIN {$member} m ON m.id = a.member_id WHERE a.task_id IN ({$in})"; // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table names from the entity definitions; ids are cast to int.
-		foreach ( (array) $wpdb->get_results( $sql, ARRAY_A ) as $one ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Built from ints above.
+		$found  = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				'SELECT a.task_id, a.role, m.uid, m.name FROM %i a INNER JOIN %i m ON m.id = a.member_id WHERE a.task_id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')',
+				array_merge( array( $people, $member ), $ids )
+			),
+			ARRAY_A
+		);
+		foreach ( (array) $found as $one ) {
 			$key                                      = 'watcher' === (string) $one['role'] ? 'watchers' : 'assignees';
 			$extra[ (int) $one['task_id'] ][ $key ][] = array(
 				'uid'   => (string) $one['uid'],
@@ -1229,8 +1237,14 @@ final class Tasks {
 
 		$joins  = $this->plugin->entities()->get( 'task_labels' )->table();
 		$labels = $this->plugin->entities()->get( 'labels' )->table();
-		$sql    = "SELECT j.task_id, l.uid, l.name, l.color FROM {$joins} j INNER JOIN {$labels} l ON l.id = j.label_id WHERE j.task_id IN ({$in}) ORDER BY l.position"; // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table names from the entity definitions; ids are cast to int.
-		foreach ( (array) $wpdb->get_results( $sql, ARRAY_A ) as $one ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Built from ints above.
+		$found  = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				'SELECT j.task_id, l.uid, l.name, l.color FROM %i j INNER JOIN %i l ON l.id = j.label_id WHERE j.task_id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ') ORDER BY l.position',
+				array_merge( array( $joins, $labels ), $ids )
+			),
+			ARRAY_A
+		);
+		foreach ( (array) $found as $one ) {
 			$extra[ (int) $one['task_id'] ]['labels'][] = array(
 				'uid'   => (string) $one['uid'],
 				'label' => (string) $one['name'],
@@ -1239,20 +1253,38 @@ final class Tasks {
 		}
 
 		$comments = $this->plugin->entities()->get( 'comments' )->table();
-		$sql      = "SELECT object_id, COUNT(*) AS said FROM {$comments} WHERE object_type = 'tasks' AND object_id IN ({$in}) AND deleted_at IS NULL GROUP BY object_id"; // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name from the entity definition; ids are cast to int.
-		foreach ( (array) $wpdb->get_results( $sql, ARRAY_A ) as $one ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Built from ints above.
+		$found    = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				"SELECT object_id, COUNT(*) AS said FROM %i WHERE object_type = 'tasks' AND object_id IN (" . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ') AND deleted_at IS NULL GROUP BY object_id',
+				array_merge( array( $comments ), $ids )
+			),
+			ARRAY_A
+		);
+		foreach ( (array) $found as $one ) {
 			$extra[ (int) $one['object_id'] ]['comments'] = (int) $one['said'];
 		}
 
 		$files = $this->plugin->entities()->get( 'files' )->table();
-		$sql   = "SELECT object_id, COUNT(*) AS kept FROM {$files} WHERE object_type = 'tasks' AND object_id IN ({$in}) AND deleted_at IS NULL AND status = 'ready' GROUP BY object_id"; // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name from the entity definition; ids are cast to int.
-		foreach ( (array) $wpdb->get_results( $sql, ARRAY_A ) as $one ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Built from ints above.
+		$found = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				"SELECT object_id, COUNT(*) AS kept FROM %i WHERE object_type = 'tasks' AND object_id IN (" . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ") AND deleted_at IS NULL AND status = 'ready' GROUP BY object_id",
+				array_merge( array( $files ), $ids )
+			),
+			ARRAY_A
+		);
+		foreach ( (array) $found as $one ) {
 			$extra[ (int) $one['object_id'] ]['files'] = (int) $one['kept'];
 		}
 
 		$items = $this->plugin->entities()->get( 'task_items' )->table();
-		$sql   = "SELECT task_id, COUNT(*) AS total, SUM(done) AS done FROM {$items} WHERE task_id IN ({$in}) GROUP BY task_id"; // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name from the entity definition; ids are cast to int.
-		foreach ( (array) $wpdb->get_results( $sql, ARRAY_A ) as $one ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Built from ints above.
+		$found = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				'SELECT task_id, COUNT(*) AS total, SUM(done) AS done FROM %i WHERE task_id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ') GROUP BY task_id',
+				array_merge( array( $items ), $ids )
+			),
+			ARRAY_A
+		);
+		foreach ( (array) $found as $one ) {
 			$extra[ (int) $one['task_id'] ]['checklist'] = array(
 				'done'  => (int) $one['done'],
 				'total' => (int) $one['total'],
@@ -1262,8 +1294,13 @@ final class Tasks {
 		// Whether anything about it is waiting unread for this person.
 		if ( $actor->member_id && $this->plugin->entities()->has( 'notifications' ) ) {
 			$notes = $this->plugin->entities()->get( 'notifications' )->table();
-			$sql   = $wpdb->prepare( "SELECT DISTINCT object_id FROM {$notes} WHERE member_id = %d AND object_type = 'tasks' AND read_at IS NULL AND archived = 0 AND object_id IN ({$in})", $actor->member_id ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name from the entity definition; ids are cast to int.
-			foreach ( (array) $wpdb->get_col( $sql ) as $task_id ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Prepared above.
+			$found = $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+				$wpdb->prepare(
+					"SELECT DISTINCT object_id FROM %i WHERE member_id = %d AND object_type = 'tasks' AND read_at IS NULL AND archived = 0 AND object_id IN (" . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')',
+					array_merge( array( $notes, $actor->member_id ), $ids )
+				)
+			);
+			foreach ( (array) $found as $task_id ) {
 				$extra[ (int) $task_id ]['unread'] = true;
 			}
 		}
@@ -1272,10 +1309,15 @@ final class Tasks {
 		// only their own when that is what they may see.
 		$sees = $actor->is_staff() ? $actor->scope( 'time' ) : 'none';
 		if ( 'none' !== $sees && $this->plugin->entities()->has( 'time_entries' ) ) {
-			$time = $this->plugin->entities()->get( 'time_entries' )->table();
-			$mine = 'own' === $sees ? $wpdb->prepare( ' AND member_id = %d', $actor->member_id ) : '';
-			$sql  = "SELECT task_id, SUM(minutes) AS spent FROM {$time} WHERE task_id IN ({$in}) AND deleted_at IS NULL{$mine} GROUP BY task_id"; // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name from the entity definition; ids are cast to int; the member part is prepared.
-			foreach ( (array) $wpdb->get_results( $sql, ARRAY_A ) as $one ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Built from ints above.
+			$time  = $this->plugin->entities()->get( 'time_entries' )->table();
+			$found = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+				$wpdb->prepare(
+					'SELECT task_id, SUM(minutes) AS spent FROM %i WHERE task_id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ') AND deleted_at IS NULL AND ( %d = 0 OR member_id = %d ) GROUP BY task_id',
+					array_merge( array( $time ), $ids, array( 'own' === $sees ? 1 : 0, $actor->member_id ) )
+				),
+				ARRAY_A
+			);
+			foreach ( (array) $found as $one ) {
 				if ( (int) $one['spent'] > 0 ) {
 					$extra[ (int) $one['task_id'] ]['minutes'] = (int) $one['spent'];
 				}
@@ -1285,9 +1327,14 @@ final class Tasks {
 		// Real subtasks, beside the checklists: how many, and how many done.
 		$tasks = $this->plugin->entities()->get( 'tasks' )->table();
 		// A client counts only the subtasks they are shown.
-		$shown = $actor->is_client() ? ' AND client_visible = 1' : '';
-		$sql   = "SELECT parent_id, COUNT(*) AS total, SUM(completed_at IS NOT NULL) AS done FROM {$tasks} WHERE parent_id IN ({$in}) AND deleted_at IS NULL AND archived_at IS NULL{$shown} GROUP BY parent_id"; // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name from the entity definition; ids are cast to int.
-		foreach ( (array) $wpdb->get_results( $sql, ARRAY_A ) as $one ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Built from ints above.
+		$found = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				'SELECT parent_id, COUNT(*) AS total, SUM(completed_at IS NOT NULL) AS done FROM %i WHERE parent_id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ') AND deleted_at IS NULL AND archived_at IS NULL AND ( %d = 0 OR client_visible = 1 ) GROUP BY parent_id',
+				array_merge( array( $tasks ), $ids, array( $actor->is_client() ? 1 : 0 ) )
+			),
+			ARRAY_A
+		);
+		foreach ( (array) $found as $one ) {
 			$extra[ (int) $one['parent_id'] ]['subtasks'] = array(
 				'done'  => (int) $one['done'],
 				'total' => (int) $one['total'],
@@ -1369,7 +1416,7 @@ final class Tasks {
 		// it was unread this once, so the board knows to look again.
 		if ( $actor->member_id && $id && ! empty( $extra[ $id ]['unread'] ) ) {
 			global $wpdb;
-			$wpdb->query( $wpdb->prepare( "UPDATE {$this->plugin->entities()->get( 'notifications' )->table()} SET read_at = %s WHERE member_id = %d AND object_type = 'tasks' AND object_id = %d AND read_at IS NULL", gmdate( 'Y-m-d H:i:s' ), $actor->member_id, $id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table name from the entity definition.
+			$wpdb->query( $wpdb->prepare( "UPDATE %i SET read_at = %s WHERE member_id = %d AND object_type = 'tasks' AND object_id = %d AND read_at IS NULL", $this->plugin->entities()->get( 'notifications' )->table(), gmdate( 'Y-m-d H:i:s' ), $actor->member_id, $id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 		}
 		return $out + ( $extra[ $id ] ?? self::NO_EXTRAS ) + array(
 			'watching' => $this->plugin->get( Notifier::class )->is_watching( $actor->member_id, 'tasks', $id ),
@@ -1390,8 +1437,7 @@ final class Tasks {
 	public function progress( int $task_id ): array {
 		global $wpdb;
 		$table = $this->plugin->entities()->get( 'task_items' )->table();
-		$sql   = "SELECT COUNT(*) AS total, SUM(done) AS done FROM {$table} WHERE task_id = %d"; // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name from the entity definition.
-		$row   = (array) $wpdb->get_row( $wpdb->prepare( $sql, $task_id ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Prepared on the line above.
+		$row   = (array) $wpdb->get_row( $wpdb->prepare( 'SELECT COUNT(*) AS total, SUM(done) AS done FROM %i WHERE task_id = %d', $table, $task_id ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 		return array(
 			'done'  => (int) ( $row['done'] ?? 0 ),
 			'total' => (int) ( $row['total'] ?? 0 ),

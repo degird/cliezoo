@@ -59,27 +59,44 @@ final class Library {
 	}
 
 	/**
-	 * A table name, from the entity rather than from a string.
+	 * A table as a report's SQL names it: "{invoices}". ask() binds the real
+	 * name, from the entity, where it stands.
 	 *
 	 * @param string $entity Entity name.
 	 * @return string
 	 */
 	private function table( string $entity ): string {
-		return $this->plugin->entities()->get( $entity )->table();
+		return '{' . $entity . '}';
 	}
 
 	/**
 	 * Runs one query and gives back its rows.
 	 *
-	 * @param string            $sql  The query.
+	 * Each table is bound like any other value, as an identifier (%i), in its
+	 * own place among the arguments.
+	 *
+	 * @param string            $sql  The query, its tables as table() names them.
 	 * @param array<int, mixed> $args Its arguments.
 	 * @return array<int, array<string, mixed>>
 	 */
 	private function ask( string $sql, array $args = array() ): array {
 		global $wpdb;
-		$rows = $args
-			? $wpdb->get_results( $wpdb->prepare( $sql, $args ), ARRAY_A ) // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Tables and columns come from the entity definitions.
-			: $wpdb->get_results( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Tables and columns come from the entity definitions.
+		$bound = array();
+		$sql   = (string) preg_replace_callback(
+			'/\{([a-z_]+)\}|%%|%[dsfi]/',
+			function ( array $found ) use ( &$bound, &$args ): string {
+				if ( isset( $found[1] ) ) {
+					$bound[] = $this->plugin->entities()->get( $found[1] )->table();
+					return '%i';
+				}
+				if ( '%%' !== $found[0] ) {
+					$bound[] = array_shift( $args );
+				}
+				return $found[0];
+			},
+			$sql
+		);
+		$rows  = $wpdb->get_results( $wpdb->prepare( $sql, $bound ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 		return (array) $rows;
 	}
 

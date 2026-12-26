@@ -588,8 +588,8 @@ final class AiService {
 	public function runs( int $limit = 50 ): array {
 		global $wpdb;
 		$table   = $this->plugin->entities()->get( 'ai_runs' )->table();
-		$rows    = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The latest runs.
-			$wpdb->prepare( "SELECT uid, task, place, member_id, provider, model, status, error_kind, input_tokens, output_tokens, cost, estimated, outcome, created_at FROM {$table} ORDER BY id DESC LIMIT %d", max( 1, min( 200, $limit ) ) ), // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table from code.
+		$rows    = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare( 'SELECT uid, task, place, member_id, provider, model, status, error_kind, input_tokens, output_tokens, cost, estimated, outcome, created_at FROM %i ORDER BY id DESC LIMIT %d', $table, max( 1, min( 200, $limit ) ) ),
 			ARRAY_A
 		);
 		$tasks   = $this->plugin->get( TaskRegistry::class );
@@ -909,8 +909,7 @@ final class AiService {
 		global $wpdb;
 		$table = $this->plugin->entities()->get( 'ai_runs' )->table();
 		$since = gmdate( 'Y-m-d H:i:s', time() - max( 1, $days ) * DAY_IN_SECONDS );
-		$sql   = "SELECT task, provider, COUNT(*) AS runs, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens, SUM(cost) AS cost, SUM(status = 'failed') AS failures, SUM(outcome = 'accepted') AS kept, SUM(outcome = 'edited') AS changed, SUM(outcome = 'discarded') AS dropped FROM {$table} WHERE created_at > %s GROUP BY task, provider ORDER BY runs DESC";
-		$rows  = (array) $wpdb->get_results( $wpdb->prepare( $sql, $since ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table name from the entity definition.
+		$rows  = (array) $wpdb->get_results( $wpdb->prepare( "SELECT task, provider, COUNT(*) AS runs, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens, SUM(cost) AS cost, SUM(status = 'failed') AS failures, SUM(outcome = 'accepted') AS kept, SUM(outcome = 'edited') AS changed, SUM(outcome = 'discarded') AS dropped FROM %i WHERE created_at > %s GROUP BY task, provider ORDER BY runs DESC", $table, $since ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 		$total = array(
 			'runs'     => 0,
 			'tokens'   => 0,

@@ -445,7 +445,7 @@ final class LeadsModule extends BaseModule {
 				if ( $asked && '' !== $email && (bool) $plugin->settings()->get( 'leads', 'refuse_duplicates', true ) ) {
 					global $wpdb;
 					$table = $plugin->entities()->get( 'leads' )->table();
-					$there = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE deleted_at IS NULL AND LOWER(email) = %s", $email ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table name from the entity registry.
+					$there = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i WHERE deleted_at IS NULL AND LOWER(email) = %s', $table, $email ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 					if ( $there > 0 ) {
 						throw \Cliezoo\Core\Actions\ActionError::conflict( __( 'There is already a lead for this email address. Open that one, or turn off refusing duplicates in Settings → Sales.', 'cliezoo' ) );
 					}

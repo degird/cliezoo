@@ -1,11 +1,11 @@
-=== Cliezoo – CRM, Client Portal, Project Management & Invoicing ===
+=== Cliezoo ===
 Contributors: degird, rakibantor
 Donate link: https://degird.com
 Tags: crm, client portal, invoices, projects, time tracking
 Requires at least: 7.0
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 1.0.2
+Stable tag: 1.0.5
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -13,51 +13,37 @@ Run your client business inside WordPress: CRM, projects, tasks, files, a client
 
 == Description ==
 
-**Cliezoo is a free CRM and client portal for WordPress.** Freelancers, agencies, studios, consultants and small service businesses use it to manage clients and leads, run projects, send proposals and contracts for e-signature, track time and get invoices paid online, with no fee per user.
+**Cliezoo is a free CRM and client portal for WordPress.** Freelancers, agencies, studios and small service businesses use it to manage clients, run projects, send proposals and contracts for e-signature, track time and get invoices paid online, with no fee per user.
 
-Cliezoo puts the work you do for clients in one place, on your own site, with your own data.
-
-It is a full application, not a set of admin screens: your team works in a fast app at `/dash`, separate from wp-admin, with a sidebar, search and a command palette (Ctrl/⌘ K). Your clients see only what you share with them, in a client portal at `/cz`.
+Your team works in a fast app at `/dash`, separate from wp-admin. Your clients sign in at the same address to a client portal, and see only what you share with them. Links you share, such as a document to sign, open without an account under `/cz`.
 
 **What you get**
 
-* **Home** — a dashboard of what needs your attention today: your to-dos, reminders, recent records and the numbers you choose.
-* **Leads, clients and contacts** — where each lead stands and where it came from, a client's details, people, notes, to-dos, activity, custom fields and files, and a lead turned into a client in one step.
-* **Deals** — a pipeline of the work you hope to win, from first talk to a signed proposal.
-* **Projects, tasks and boards** — milestones, owners, due dates, boards and lists, and project templates.
-* **Files** — folders and files with real permissions, previews and safe sharing links.
-* **Documents** — quotes, proposals and contracts from templates, sent to sign online with an e-signature and a signing certificate.
-* **Invoices and payments** — invoices, credit notes, PDF copies, reminders and online payment through a payment processor you connect yourself (Stripe, PayPal or Razorpay), or by bank transfer or cash.
-* **Time tracking** — a timer and timesheets, with time turned into invoice lines.
-* **Forms** — forms for your website or for one client, with the answers kept on the client.
-* **Docs, calendar and messages** — shared pages, a calendar with an iCal feed, and conversations with your clients.
-* **Client portal** — your clients sign in to see their projects, files, documents and invoices, and to pay, sign and answer.
-* **Reminders and notifications** — in the app and by email, with quiet hours and a daily digest.
-* **AI writing help** (optional, off until an administrator connects a provider) — rewrite, shorten, translate, summarise and draft replies.
-* **Your own AI agent** (optional) — an MCP server, through the WordPress MCP Adapter, that lets an AI tool you run work with your records as an "AI agent" team member.
+* **Leads, clients, contacts and deals** — from first talk to signed work.
+* **Projects, tasks and boards** — milestones, owners, due dates and templates.
+* **Files** — folders with real permissions, previews and safe sharing links.
+* **Documents** — quotes, proposals and contracts, signed online.
+* **Invoices and payments** — paid through your own Stripe, PayPal or Razorpay account, or by bank transfer or cash.
+* **Time tracking, forms, docs, calendar and conversations.**
+* **Reminders and notifications** — in the app and by email.
+* **AI writing help and an MCP server for your own AI agent** — both optional, and off until an administrator sets them up.
 
-Every free feature is listed in the FAQ below, under "What is in the free plugin?".
+Every free feature is in the FAQ, under "What is in the free plugin?".
 
 **Built with care**
 
-* Nothing is capped: no seat limits, no record limits and no trials.
+* No seat limits, no record limits and no trials.
 * Every operation goes through a permission check on the server.
-* Two-step verification, passkeys, session control and an audit log.
-* Stored secrets are encrypted with libsodium.
-* Safe mode notices when your site is copied, so a staging copy never emails your clients.
-* Your records stay in your own database and uploads folder.
+* Two-step verification, passkeys and an audit log.
+* Your records stay in your own database and uploads folder. Services Cliezoo can connect to are listed under "External services".
 
 **Cliezoo Pro**
 
-Cliezoo Pro is an optional, separate add-on with more features, such as the AI assistant and automations. Cliezoo works fully without it: nothing in Cliezoo is locked, and it never asks for a card. Plans and a comparison: [cliezoo.com/pricing](https://cliezoo.com/pricing/).
+An optional, separate add-on with more features. Cliezoo works fully without it: nothing in it is locked. See the FAQ, or [cliezoo.com/pricing](https://cliezoo.com/pricing/).
 
-Cliezoo and Cliezoo Pro together give you complete control of a client business, from the first enquiry to the last payment. Pro adds the AI Hub and assistant, workflow automation, recurring billing, retainers and accounting sync, more payment processors, cloud storage and backups, booking pages, a request desk, file proofing, client health scores, team tools with single sign-on, and integrations. The full list is in the FAQ below, and every feature is at [cliezoo.com](https://cliezoo.com/).
+**Source code, contributing and bug reports**
 
-**Contribute or report a bug**
-
-Cliezoo is developed in the open on GitHub. The full source code is there, and bug reports, ideas and pull requests are welcome in the [Cliezoo repository on GitHub](https://github.com/degird/cliezoo).
-
-Please report security problems privately to hello@degird.com, not in a public issue.
+The JavaScript and CSS in `build/` are compiled. Their full, human-readable source and the build tools are in this plugin (`app/`, `tools/`, `package.json`, `webpack.config.js`) and are public in the [Cliezoo repository on GitHub](https://github.com/degird/cliezoo). How to build them is under "Source code and build". Please report security problems privately to hello@degird.com.
 
 == Installation ==
 
@@ -388,6 +374,20 @@ The PHP libraries ship as readable source, installed with Composer (`composer.js
 
 == Changelog ==
 
+= 1.0.5 =
+* Activation does far less work, and never keeps one request busy for long: on a very slow server it stops after a few seconds and goes on by itself with the next page that is opened. On a large network, sites that activation had no time for are set up the first time they are opened.
+* Every database query is prepared by WordPress where it is run, with table and column names bound as identifiers (`%i`) and every id in a list bound by its own placeholder.
+* The class that takes payments through Stripe is renamed: it is Cliezoo's own code, not Stripe's PHP library, which Cliezoo does not include.
+* The readme says more clearly where the source of the compiled files is.
+
+= 1.0.4 =
+* The plugin zip is built with plain file permissions, and the build checks that the readme and the plugin's headers can be read from it.
+* The readme uses the plugin's own name, has a shorter description, and says correctly where clients sign in (`/dash`; `/cz` is for shared links). No change to how the plugin works.
+
+= 1.0.3 =
+* Security: the working files made while a PDF is digitally sealed have long random names (128 bits) in Cliezoo's private folder, are readable only by the web server's own user, and are deleted straight after, even when sealing fails. Nothing falls back to the system's temporary folder. The folder for a PDF attached to an email has a long random name too.
+* Activation and updates check that every database table was really created before recording it as done. A table the database refused is tried again automatically a few minutes later, nothing is printed during activation, and administrators see a notice naming the tables (and the database's own error) until they are created. `wp cliezoo migrate` reports such tables as an error.
+
 = 1.0.2 =
 * Security: sign-in links by email ("magic links") are removed. People sign in with their password, checked by WordPress's own `wp_authenticate()`, then two-step verification when it is on, or with a passkey.
 * Security: accepting an invitation no longer signs anybody in. It turns the membership on and sends the person to the sign-in page with their address filled in.
@@ -426,6 +426,15 @@ The PHP libraries ship as readable source, installed with Composer (`composer.js
 * First release.
 
 == Upgrade Notice ==
+
+= 1.0.5 =
+Faster activation, which continues by itself on very slow servers, and stricter database queries. Recommended for everyone.
+
+= 1.0.4 =
+A cleaner plugin package and readme. No change to how the plugin works.
+
+= 1.0.3 =
+Safer temporary files while sealing PDFs, and database tables are checked after they are created. Recommended for everyone.
 
 = 1.0.2 =
 Security: no more email sign-in links, invitations no longer sign in, API keys and the MCP agent reach only the Cliezoo API, and archives and code are never written. Recommended for everyone.

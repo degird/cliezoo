@@ -23,7 +23,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Candidates come from the index in one query, then each record type is
  * verified with one Policy-scoped query, so results never leak.
  *
- * phpcs:disable WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared
+ * phpcs:disable WordPress.DB.DirectDatabaseQuery
  */
 final class Search {
 
@@ -210,8 +210,7 @@ final class Search {
 			return;
 		}
 		$table = $this->plugin->entities()->get( 'comments' )->table();
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT body, internal, created_by FROM {$table} WHERE object_type = 'conversations' AND object_id = %d AND deleted_at IS NULL AND send_at IS NULL ORDER BY created_at DESC, id DESC LIMIT %d", $conversation_id, self::MESSAGES ), ARRAY_A );
+		$rows  = (array) $wpdb->get_results( $wpdb->prepare( "SELECT body, internal, created_by FROM %i WHERE object_type = 'conversations' AND object_id = %d AND deleted_at IS NULL AND send_at IS NULL ORDER BY created_at DESC, id DESC LIMIT %d", $table, $conversation_id, self::MESSAGES ), ARRAY_A );
 		foreach ( $rows as $message ) {
 			$text = trim( (string) preg_replace( '/\s+/', ' ', wp_strip_all_tags( str_replace( '<', ' <', (string) $message['body'] ) ) ) );
 			if ( ! empty( $message['internal'] ) ) {
@@ -278,8 +277,7 @@ final class Search {
 			return;
 		}
 		$entity = $this->plugin->entities()->get( $name );
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-		$ids = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$entity->table()} WHERE id > %d ORDER BY id LIMIT 200", $after ) ) );
+		$ids    = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( 'SELECT id FROM %i WHERE id > %d ORDER BY id LIMIT 200', $entity->table(), $after ) ) );
 		foreach ( $this->plugin->service( $name )->repository()->find_many( $ids ) as $row ) {
 			$this->index( $entity, $row );
 		}
@@ -395,7 +393,7 @@ final class Search {
 				$match = "({$match} + MATCH (s.staff_body) AGAINST (%s IN BOOLEAN MODE))";
 				$terms = array( $boolean, $boolean );
 			}
-			$sql     = "SELECT s.object_type, s.object_id FROM {$this->table()} s WHERE " . implode( ' AND ', array_merge( $where, array( "{$match} > 0" ) ) ) . " ORDER BY {$match} DESC, s.updated_at DESC LIMIT %d OFFSET %d";
+			$sql     = 'SELECT s.object_type, s.object_id FROM %i s WHERE ' . implode( ' AND ', array_merge( $where, array( "{$match} > 0" ) ) ) . " ORDER BY {$match} DESC, s.updated_at DESC LIMIT %d OFFSET %d";
 			$results = $this->seen_by( $actor, $sql, array_merge( $args, $terms, $terms ), $limit );
 		}
 		// LIKE fallback: short queries, stopwords, rows FULLTEXT has not
@@ -407,7 +405,7 @@ final class Search {
 				$where[] = $staff ? '(s.title LIKE %s OR s.keywords LIKE %s OR s.body LIKE %s OR s.staff_body LIKE %s)' : '(s.title LIKE %s OR s.keywords LIKE %s OR s.body LIKE %s)';
 				$args    = array_merge( $args, array_fill( 0, $staff ? 4 : 3, $like ) );
 			}
-			$sql     = "SELECT s.object_type, s.object_id FROM {$this->table()} s WHERE " . implode( ' AND ', $where ) . ' ORDER BY s.updated_at DESC LIMIT %d OFFSET %d';
+			$sql     = 'SELECT s.object_type, s.object_id FROM %i s WHERE ' . implode( ' AND ', $where ) . ' ORDER BY s.updated_at DESC LIMIT %d OFFSET %d';
 			$results = $this->seen_by( $actor, $sql, $args, $limit );
 		}
 		if ( '' !== trim( $q ) && ! $actor->is_guest() ) {
@@ -439,7 +437,7 @@ final class Search {
 		$page    = max( 1, $limit * 3 );
 		$results = array();
 		for ( $round = 0; $round < 10; $round++ ) {
-			$candidates = (array) $wpdb->get_results( $wpdb->prepare( $sql, array_merge( $args, array( $page, $round * $page ) ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Built by the caller from the index table and placeholders.
+			$candidates = (array) $wpdb->get_results( $wpdb->prepare( $sql, array_merge( array( $this->table() ), $args, array( $page, $round * $page ) ) ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 			$by_type    = array();
 			foreach ( $candidates as $candidate ) {
 				$by_type[ (string) $candidate['object_type'] ][] = (int) $candidate['object_id'];
@@ -485,18 +483,16 @@ final class Search {
 		if ( null !== $scope && '1=0' === $scope[0] ) {
 			return array();
 		}
-		$title  = $entity->has_column( $entity->title_field ) ? 't.' . $entity->title_field : "''";
-		$number = '' !== $entity->series ? 't.number' : 'NULL';
-		$in     = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
-		$where  = "t.id IN ({$in})" . ( $entity->soft_delete ? ' AND t.deleted_at IS NULL' : '' );
-		$args   = $ids;
+		// What an entity does not have is asked for as its id, and not used.
+		$titled   = $entity->has_column( $entity->title_field );
+		$numbered = '' !== $entity->series;
+		$where    = 't.id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')' . ( $entity->soft_delete ? ' AND t.deleted_at IS NULL' : '' );
+		$args     = $ids;
 		if ( null !== $scope ) {
 			$where .= ' AND (' . $scope[0] . ')';
 			$args   = array_merge( $args, $scope[1] );
 		}
-		$archived = $entity->soft_delete ? 't.archived_at' : 'NULL';
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT t.id, t.uid, {$title} AS label, {$number} AS number, {$archived} AS archived_at FROM {$entity->table()} t WHERE {$where}", $args ), ARRAY_A );
+		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT t.id, t.uid, t.%i AS label, t.%i AS number, t.%i AS archived_at FROM %i t WHERE {$where}", array_merge( array( $titled ? $entity->title_field : 'id', $numbered ? 'number' : 'id', $entity->soft_delete ? 'archived_at' : 'id', $entity->table() ), $args ) ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
 		$out  = array();
 		foreach ( $rows as $row ) {
 			$out[ (int) $row['id'] ] = array(
@@ -539,8 +535,7 @@ final class Search {
 		}
 		$members = $this->plugin->entities()->get( 'members' )->table();
 		$like    = '%' . $wpdb->esc_like( $who ) . '%';
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table and column names come from Cliezoo's entity registry (code, never input); every value is a placeholder passed to $wpdb->prepare().
-		return array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$members} WHERE name LIKE %s OR handle LIKE %s OR email LIKE %s ORDER BY id LIMIT 20", $like, $like, $like ) ) );
+		return array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( 'SELECT id FROM %i WHERE name LIKE %s OR handle LIKE %s OR email LIKE %s ORDER BY id LIMIT 20', $members, $like, $like, $like ) ) );
 	}
 
 	/**
