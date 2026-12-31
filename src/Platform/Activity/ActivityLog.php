@@ -376,7 +376,6 @@ final class ActivityLog {
 		if ( ! $rows || $actor->is_system() || $actor->is_admin() ) {
 			return $rows;
 		}
-		global $wpdb;
 		$policy = $this->plugin->policy();
 		$ids    = array();
 		foreach ( $rows as $row ) {
@@ -390,15 +389,8 @@ final class ActivityLog {
 				$allowed[ $type ] = $wanted;
 				continue;
 			}
-			$entity = $this->plugin->entities()->get( $type );
-			$scope  = $policy->scope( $actor, $entity );
-			if ( null === $scope ) {
-				$allowed[ $type ] = $wanted;
-				continue;
-			}
-			$list             = array_keys( $wanted );
-			$found            = (array) $wpdb->get_col( $wpdb->prepare( 'SELECT t.id FROM %i t WHERE t.id IN (' . implode( ',', array_fill( 0, count( $list ), '%d' ) ) . ") AND ( {$scope[0]} )", array_merge( array( $entity->table() ), $list, $scope[1] ) ) ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
-			$allowed[ $type ] = array_fill_keys( array_map( 'intval', $found ), true );
+			$entity           = $this->plugin->entities()->get( $type );
+			$allowed[ $type ] = array_fill_keys( $policy->visible( $actor, $entity, array_keys( $wanted ) ), true );
 		}
 		return array_values(
 			array_filter(

@@ -88,18 +88,8 @@ final class Repository {
 	}
 
 	/**
-	 * A placeholder for each column of the entity, for a SELECT list. The
-	 * names themselves are bound with source().
-	 *
-	 * @return string "t.%i, t.%i, …"
-	 */
-	private function select(): string {
-		return implode( ', ', array_fill( 0, count( $this->entity->columns() ), 't.%i' ) );
-	}
-
-	/**
-	 * What "SELECT {select()} FROM %i t" is given: the entity's columns, then
-	 * its table.
+	 * What a SELECT with a placeholder for each column is given: the entity's
+	 * columns, then its table.
 	 *
 	 * @return string[]
 	 */
@@ -115,7 +105,8 @@ final class Repository {
 	 */
 	public function find( int $id ): ?array {
 		global $wpdb;
-		$row = $wpdb->get_row( $wpdb->prepare( "SELECT {$this->select()} FROM %i t WHERE t.id = %d", array_merge( $this->source(), array( $id ) ) ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+		$args = array_merge( $this->source(), array( $id ) );
+		$row  = $wpdb->get_row( $wpdb->prepare( 'SELECT ' . implode( ', ', array_fill( 0, count( $this->entity->columns() ), 't.%i' ) ) . ' FROM %i t WHERE t.id = %d', $args ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- array_fill() writes the rest of the placeholders.
 		return $row ? $row : null;
 	}
 
@@ -130,7 +121,8 @@ final class Repository {
 		if ( ! $this->entity->public || ! Ulid::valid( $uid ) ) {
 			return null;
 		}
-		$row = $wpdb->get_row( $wpdb->prepare( "SELECT {$this->select()} FROM %i t WHERE t.uid = %s", array_merge( $this->source(), array( $uid ) ) ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+		$args = array_merge( $this->source(), array( $uid ) );
+		$row  = $wpdb->get_row( $wpdb->prepare( 'SELECT ' . implode( ', ', array_fill( 0, count( $this->entity->columns() ), 't.%i' ) ) . ' FROM %i t WHERE t.uid = %s', $args ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- array_fill() writes the rest of the placeholders.
 		return $row ? $row : null;
 	}
 
@@ -146,7 +138,7 @@ final class Repository {
 		if ( ! $ids ) {
 			return array();
 		}
-		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT {$this->select()} FROM %i t WHERE t.id IN (" . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')', array_merge( $this->source(), $ids ) ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+		$rows = $wpdb->get_results( $wpdb->prepare( 'SELECT ' . implode( ', ', array_fill( 0, count( $this->entity->columns() ), 't.%i' ) ) . ' FROM %i t WHERE t.id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')', array_merge( $this->source(), $ids ) ), ARRAY_A );
 		$out  = array();
 		foreach ( (array) $rows as $row ) {
 			$out[ (int) $row['id'] ] = $row;
@@ -157,12 +149,13 @@ final class Repository {
 	/**
 	 * Rows matching simple column equality conditions (code use only).
 	 *
-	 * @param array<string, mixed> $where   Column => value (columns must exist).
+	 * @param array<string, mixed> $where   Column => value (columns must exist; null → IS NULL, array → IN).
 	 * @param string               $order   Column to order by, "-column" for descending.
 	 * @param int                  $limit   Max rows (0 = no limit).
 	 * @param bool                 $trashed Include trashed rows.
 	 * @param int                  $offset  Rows to skip, for a later page.
 	 * @return array<int, array<string, mixed>>
+	 * @throws \InvalidArgumentException On unknown columns.
 	 */
 	public function where( array $where, string $order = 'id', int $limit = 0, bool $trashed = false, int $offset = 0 ): array {
 		global $wpdb;
@@ -174,16 +167,10 @@ final class Repository {
 		// is taken off to name the column. Reading it afterwards means
 		// every "-position" quietly came back ascending, which is how
 		// "the card after the last one" became "the card after the first".
-		$dir   = str_starts_with( $order, '-' ) ? 'DESC' : 'ASC';
-		$order = $this->entity->has_column( ltrim( $order, '-' ) ) ? ltrim( $order, '-' ) : 'id';
-		$query = "SELECT {$this->select()} FROM %i t WHERE {$sql} ORDER BY t.%i {$dir}, t.id ASC";
-		$args  = array_merge( $this->source(), $args, array( $order ) );
-		if ( $limit > 0 ) {
-			$query .= ' LIMIT %d OFFSET %d';
-			$args   = array_merge( $args, array( $limit, max( 0, $offset ) ) );
-		}
-		$rows = $wpdb->get_results( $wpdb->prepare( $query, $args ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.NotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
-		return (array) $rows;
+		$order_sql = str_starts_with( $order, '-' ) ? 't.%i DESC, t.id ASC' : 't.%i ASC, t.id ASC';
+		$order     = $this->entity->has_column( ltrim( $order, '-' ) ) ? ltrim( $order, '-' ) : 'id';
+		$args[]    = $order;
+		return $this->read( $sql, $order_sql, $args, $limit > 0 ? $limit : PHP_INT_MAX, $limit > 0 ? max( 0, $offset ) : 0 );
 	}
 
 	/**
@@ -198,14 +185,18 @@ final class Repository {
 	 */
 	public function batch( int $after = 0, int $limit = 500, bool $trashed = false, bool $only_trashed = false ): array {
 		global $wpdb;
-		$sql = 't.id > %d';
-		if ( $this->entity->soft_delete && $only_trashed ) {
-			$sql .= ' AND t.deleted_at IS NOT NULL';
-		} elseif ( ! $trashed && $this->entity->soft_delete ) {
-			$sql .= ' AND t.deleted_at IS NULL';
-		}
-		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT {$this->select()} FROM %i t WHERE {$sql} ORDER BY t.id ASC LIMIT %d", array_merge( $this->source(), array( $after, max( 1, $limit ) ) ) ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
-		return (array) $rows;
+		$soft = $this->entity->soft_delete;
+		// An entity without a trash is asked about its id, and not by it.
+		$column = $soft ? 'deleted_at' : 'id';
+		$args   = array_merge( $this->source(), array( $after, $soft && $only_trashed ? 1 : 0, $column, $soft && ! $only_trashed && ! $trashed ? 1 : 0, $column, max( 1, $limit ) ) );
+		return (array) $wpdb->get_results(
+			$wpdb->prepare( // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- array_fill() writes the rest of the placeholders.
+				'SELECT ' . implode( ', ', array_fill( 0, count( $this->entity->columns() ), 't.%i' ) ) . ' FROM %i t WHERE t.id > %d'
+				. ' AND ( %d = 0 OR t.%i IS NOT NULL ) AND ( %d = 0 OR t.%i IS NULL ) ORDER BY t.id ASC LIMIT %d',
+				$args
+			),
+			ARRAY_A
+		);
 	}
 
 	/**
@@ -218,6 +209,7 @@ final class Repository {
 		$rows = $this->where( $where, 'id', 1 );
 		return $rows ? $rows[0] : null;
 	}
+
 
 	/**
 	 * Builds an equality WHERE clause.
@@ -250,6 +242,22 @@ final class Repository {
 			}
 		}
 		return array( implode( ' AND ', $parts ), $args );
+	}
+
+	/**
+	 * Reads rows: the query every list and every read by condition is.
+	 *
+	 * @param string            $where_sql WHERE, with a placeholder for every value.
+	 * @param string            $order_sql ORDER BY, with a placeholder for every column.
+	 * @param array<int, mixed> $args      What the two are given.
+	 * @param int               $limit     How many rows.
+	 * @param int               $offset    Rows to skip.
+	 * @return array<int, array<string, mixed>>
+	 */
+	private function read( string $where_sql, string $order_sql, array $args, int $limit, int $offset ): array {
+		global $wpdb;
+		$args = array_merge( $this->source(), $args, array( $limit, $offset ) );
+		return (array) $wpdb->get_results( $wpdb->prepare( 'SELECT ' . implode( ', ', array_fill( 0, count( $this->entity->columns() ), 't.%i' ) ) . " FROM %i t WHERE {$where_sql} ORDER BY {$order_sql} LIMIT %d OFFSET %d", $args ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- The permission rule and the filters are SQL written in code, with a placeholder for every value; the values are bound here. This class is the only place that joins them to a query.
 	}
 
 	/**
@@ -286,7 +294,8 @@ final class Repository {
 
 	/**
 	 * Inserts many rows in as few statements as they fit in (seeds, imports
-	 * by code). Adds uids and timestamps; nothing is read back.
+	 * by code). Adds uids and timestamps; nothing is read back, and the order
+	 * they are written in is not promised.
 	 *
 	 * One statement for a hundred rows costs the database about what one row
 	 * does, where a statement each made installing the plugin slow on a slow
@@ -302,8 +311,7 @@ final class Repository {
 		$done = 0;
 		foreach ( array_chunk( $rows, self::INSERT_ROWS ) as $chunk ) {
 			$columns = array();
-			$groups  = array();
-			$values  = array();
+			$alike   = array();
 			foreach ( $chunk as $row ) {
 				if ( $this->entity->public && empty( $row['uid'] ) ) {
 					$row['uid'] = Ulid::generate();
@@ -315,17 +323,18 @@ final class Repository {
 				if ( array_keys( $row ) !== $columns ) {
 					throw new \RuntimeException( 'Rows inserted together need the same columns.' );
 				}
-				$holes = array();
-				foreach ( array_combine( $columns, $this->formats( $row ) ) as $column => $format ) {
-					$holes[] = null === $row[ $column ] ? 'NULL' : $format;
-					if ( null !== $row[ $column ] ) {
-						$values[] = $row[ $column ];
-					}
-				}
-				$groups[] = '(' . implode( ', ', $holes ) . ')';
+				// A column with nothing in it is left out, and the database
+				// writes its NULL: rows that fill the same columns go together.
+				$row = array_filter( $row, static fn( $value ): bool => null !== $value );
+				$alike[ implode( ',', array_keys( $row ) ) ][] = array_map( static fn( $value ) => is_bool( $value ) ? (int) $value : $value, $row );
 			}
-			if ( false === $wpdb->query( $wpdb->prepare( 'INSERT INTO %i (' . implode( ', ', array_fill( 0, count( $columns ), '%i' ) ) . ') VALUES ' . implode( ', ', $groups ), array_merge( array( $this->entity->table() ), $columns, $values ) ) ) ) { // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
-				throw new \RuntimeException( 'Could not save the records.' );
+			foreach ( $alike as $some ) {
+				$filled = array_keys( $some[0] );
+				$values = array_merge( ...array_map( 'array_values', $some ) );
+				$args   = array_merge( array( $this->entity->table() ), $filled, $values );
+				if ( false === $wpdb->query( $wpdb->prepare( 'INSERT INTO %i (' . implode( ', ', array_fill( 0, count( $filled ), '%i' ) ) . ') VALUES ' . implode( ', ', array_fill( 0, count( $some ), '(' . implode( ', ', array_fill( 0, count( $filled ), '%s' ) ) . ')' ) ), $args ) ) ) { // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- array_fill() writes the rest of the placeholders.
+					throw new \RuntimeException( 'Could not save the records.' );
+				}
 			}
 			$done += count( $chunk );
 		}
@@ -462,30 +471,10 @@ final class Repository {
 				$cursor_args = array( $column, (string) $cursor['v'], $column, (string) $cursor['v'], (int) $cursor['i'] );
 			}
 		}
-		$dir = $desc ? 'DESC' : 'ASC';
-		// Sorted by a date that some rows do not have: the ones without it
-		// go last. "Soonest first" is what somebody asking for that order
-		// means, and MySQL's own answer — every row with no date, first —
-		// is the opposite of it. Only ascending needs saying; descending
-		// already puts them at the end. Nullable columns page by offset, so
-		// this cannot disagree with a cursor.
-		// Each level of a multi-level sort follows the same rule.
-		$order      = array();
-		$order_args = array();
-		foreach ( $specs as $spec ) {
-			list( $by, $down, $not_null ) = $spec;
-			if ( ! $not_null && ! $down ) {
-				$order[]      = 't.%i IS NULL';
-				$order_args[] = $by;
-			}
-			$order[]      = $down ? 't.%i DESC' : 't.%i ASC';
-			$order_args[] = $by;
-		}
-		$order_sql = implode( ', ', $order );
-		$sql       = "SELECT {$this->select()} FROM %i t WHERE {$where_sql}{$cursor_sql} ORDER BY {$order_sql}, t.id {$dir} LIMIT %d OFFSET %d";
-		$started   = microtime( true );
-		$rows      = (array) $wpdb->get_results( $wpdb->prepare( $sql, array_merge( $this->source(), $args, $cursor_args, $order_args, array( $limit + 1, $offset ) ) ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.NotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
-		$this->watch_the_clock( $sql, $started );
+		list( $order_sql, $order_args ) = $this->order_clause( $specs );
+		$started                        = microtime( true );
+		$rows                           = $this->read( $where_sql . $cursor_sql, $order_sql, array_merge( $args, $cursor_args, $order_args ), $limit + 1, $offset );
+		$this->watch_the_clock( $where_sql . $cursor_sql . ' ORDER BY ' . $order_sql, $started );
 		$more = count( $rows ) > $limit;
 		$rows = array_slice( $rows, 0, $limit );
 		$next = null;
@@ -510,6 +499,36 @@ final class Repository {
 			'has_more'    => $more,
 			'total'       => $total,
 		);
+	}
+
+	/**
+	 * The ids a query and scope reach, in the order asked for (code use only).
+	 *
+	 * For a screen that needs a few columns of many rows, or an order a list
+	 * does not offer: which rows is decided here, and what is read of them is
+	 * the caller's own query, by id.
+	 *
+	 * @param ListQuery                                $query Query; its sort, cursor and limit are not used.
+	 * @param array{0:string,1:array<int, mixed>}|null $scope Policy scope fragment; null only for trusted system code.
+	 * @param string                                   $order Columns to order by ("position,-title").
+	 * @param int                                      $limit How many at most.
+	 * @return int[]
+	 * @throws \InvalidArgumentException On unknown columns.
+	 */
+	public function ids( ListQuery $query, ?array $scope, string $order = 'id', int $limit = 200 ): array {
+		global $wpdb;
+		$specs = array();
+		foreach ( explode( ',', $order ) as $by ) {
+			$column = ltrim( $by, '-' );
+			if ( ! $this->entity->has_column( $column ) ) {
+				throw new \InvalidArgumentException( esc_html( "Unknown column {$column}" ) );
+			}
+			$specs[] = array( $column, str_starts_with( $by, '-' ), 'id' === $column );
+		}
+		list( $where_sql, $args )       = $this->where_clause( $query, $scope );
+		list( $order_sql, $order_args ) = $this->order_clause( $specs );
+		$args                           = array_merge( array( $this->entity->table() ), $args, $order_args, array( max( 1, $limit ) ) );
+		return array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT t.id FROM %i t WHERE {$where_sql} ORDER BY {$order_sql} LIMIT %d", $args ) ) ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- The permission rule and the filters are SQL written in code, with a placeholder for every value; the values are bound here. This class is the only place that joins them to a query.
 	}
 
 	/**
@@ -545,7 +564,7 @@ final class Repository {
 		list( $where_sql, $args ) = $this->where_clause( $query, $scope );
 		$args                     = array_merge( array( $column, $this->entity->table() ), $args );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
-		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COALESCE(SUM(t.%i), 0) FROM %i t WHERE {$where_sql}", $args ) ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COALESCE(SUM(t.%i), 0) FROM %i t WHERE {$where_sql}", $args ) ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- The permission rule and the filters are SQL written in code, with a placeholder for every value; the values are bound here. This class is the only place that joins them to a query.
 	}
 
 	/**
@@ -566,15 +585,48 @@ final class Repository {
 		list( $where_sql, $args ) = $this->where_clause( $query, $scope );
 		// Nothing to add up: the id is, and is not used.
 		$args = array_merge( array( $group_by, '' !== $sum ? $sum : 'id', $this->entity->table() ), $args, array( $group_by ) );
-		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT t.%i AS g, COUNT(*) AS c, SUM(t.%i) AS s FROM %i t WHERE {$where_sql} GROUP BY t.%i", $args ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT t.%i AS g, COUNT(*) AS c, SUM(t.%i) AS s FROM %i t WHERE {$where_sql} GROUP BY t.%i", $args ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- The permission rule and the filters are SQL written in code, with a placeholder for every value; the values are bound here. This class is the only place that joins them to a query.
 		$out  = array();
 		foreach ( (array) $rows as $row ) {
-			$out[ (string) $row['g'] ] = array(
-				'count' => (int) $row['c'],
-				'sum'   => '' !== $sum ? (int) $row['s'] : 0,
+			// Nothing said and never set are two groups to the database, and
+			// one to whoever reads this.
+			$key         = (string) $row['g'];
+			$out[ $key ] = array(
+				'count' => ( $out[ $key ]['count'] ?? 0 ) + (int) $row['c'],
+				'sum'   => ( $out[ $key ]['sum'] ?? 0 ) + ( '' !== $sum ? (int) $row['s'] : 0 ),
 			);
 		}
 		return $out;
+	}
+
+	/**
+	 * ORDER BY clause for the levels of a sort, the id last so that the order
+	 * is always the same one.
+	 *
+	 * Sorted by a date that some rows do not have: the ones without it go
+	 * last. "Soonest first" is what somebody asking for that order means, and
+	 * MySQL's own answer — every row with no date, first — is the opposite of
+	 * it. Only ascending needs saying; descending already puts them at the
+	 * end. Nullable columns page by offset, so this cannot disagree with a
+	 * cursor. Each level of a multi-level sort follows the same rule.
+	 *
+	 * @param array<int, array{0:string,1:bool,2:bool}> $specs Column, descending, never empty.
+	 * @return array{0:string,1:string[]}
+	 */
+	private function order_clause( array $specs ): array {
+		$order = array();
+		$args  = array();
+		foreach ( $specs as $spec ) {
+			list( $by, $down, $not_null ) = $spec;
+			if ( ! $not_null && ! $down ) {
+				$order[] = 't.%i IS NULL';
+				$args[]  = $by;
+			}
+			$order[] = $down ? 't.%i DESC' : 't.%i ASC';
+			$args[]  = $by;
+		}
+		$order[] = $specs[0][1] ? 't.id DESC' : 't.id ASC';
+		return array( implode( ', ', $order ), $args );
 	}
 
 	/**
@@ -600,6 +652,8 @@ final class Repository {
 					break;
 				case 'all':
 					$parts[] = 't.deleted_at IS NULL';
+					break;
+				case 'any':
 					break;
 				default:
 					$parts[] = 't.deleted_at IS NULL AND t.archived_at IS NULL';
@@ -633,7 +687,8 @@ final class Repository {
 				$like = '%' . $wpdb->esc_like( mb_substr( $search, 0, 100 ) ) . '%';
 				$ors  = array();
 				foreach ( $columns as $column ) {
-					$ors[]  = "t.{$column} LIKE %s";
+					$ors[]  = 't.%i LIKE %s';
+					$args[] = $column;
 					$args[] = $like;
 				}
 				$parts[] = '(' . implode( ' OR ', $ors ) . ')';
@@ -757,7 +812,7 @@ final class Repository {
 	private function count_where( string $where_sql, array $args ): int {
 		global $wpdb;
 		$args = array_merge( array( $this->entity->table() ), $args );
-		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM %i t WHERE {$where_sql}", $args ) ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM %i t WHERE {$where_sql}", $args ) ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- The permission rule and the filters are SQL written in code, with a placeholder for every value; the values are bound here. This class is the only place that joins them to a query.
 	}
 
 	/**
@@ -834,7 +889,7 @@ final class Repository {
 		 *
 		 * @param string $entity The kind of record.
 		 * @param float  $took   Milliseconds it took.
-		 * @param string $sql    The query.
+		 * @param string $sql    Its conditions and order, placeholders unfilled.
 		 */
 		do_action( 'cliezoo_slow_query', $this->entity->name, $took, $sql );
 	}

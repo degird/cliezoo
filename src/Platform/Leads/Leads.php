@@ -12,6 +12,7 @@ namespace Cliezoo\Platform\Leads;
 
 use Cliezoo\Core\Actions\ActionError;
 use Cliezoo\Core\Data\Entity;
+use Cliezoo\Core\Data\ListQuery;
 use Cliezoo\Core\Plugin;
 use Cliezoo\Platform\Activity\ActivityLog;
 use Cliezoo\Platform\CustomFields\CustomFields;
@@ -28,6 +29,11 @@ if ( ! defined( 'ABSPATH' ) ) {
  * The four things a studio does with a lead.
  */
 final class Leads {
+
+	/**
+	 * How many leads the list of those nobody has rung back shows.
+	 */
+	private const QUIET = 25;
 
 	/**
 	 * How many leads a merge will look at, and a duplicate check will
@@ -599,32 +605,28 @@ final class Leads {
 			return array();
 		}
 
-		$entity = $this->plugin->entities()->get( 'leads' );
-		// Nothing back from the policy means nothing is being kept from this
-		// person, not that nothing is theirs to see — which read the other way
-		// round would show an owner an empty list and a studio a list of the
-		// leads it had already dealt with.
-		$scope = $this->plugin->policy()->scope( $actor, $entity );
-		$where = null === $scope ? '1=1' : (string) $scope[0];
-		$args  = null === $scope ? array() : (array) $scope[1];
-
-		global $wpdb;
-		$table = $entity->table();
+		$leads = $this->plugin->service( 'leads' )->repository();
+		$scope = $this->plugin->policy()->scope( $actor, $this->plugin->entities()->get( 'leads' ) );
 		$since = gmdate( 'Y-m-d H:i:s', time() - $days * DAY_IN_SECONDS );
 
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
-		$rows = (array) $wpdb->get_results(
-			$wpdb->prepare( // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
-				'SELECT t.uid, t.name, t.last_touch_at, t.created_at'
-				. " FROM %i t WHERE {$where} AND t.deleted_at IS NULL" // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
-				. ' AND t.client_id IS NULL'
-				. " AND ( t.status IS NULL OR t.status NOT IN ('won','lost','unqualified') )"
-				. ' AND COALESCE(t.last_touch_at, t.created_at) < %s'
-				. ' ORDER BY COALESCE(t.last_touch_at, t.created_at) ASC LIMIT 25',
-				array_merge( array( $table ), $args, array( $since ) )
-			),
-			ARRAY_A
-		);
+		// The longest waits among those somebody has spoken to, and among
+		// those nobody has, who have waited since they came in.
+		$rows = array();
+		foreach ( array(
+			'last_touch_at' => 't.last_touch_at < %s',
+			'created_at'    => 't.last_touch_at IS NULL AND t.created_at < %s',
+		) as $since_when => $waiting ) {
+			$query        = new ListQuery();
+			$query->state = 'all';
+			$query->sort  = $since_when;
+			$query->limit = self::QUIET;
+			$query->where( "t.client_id IS NULL AND ( t.status IS NULL OR t.status NOT IN ('won','lost','unqualified') )" );
+			$query->where( $waiting, array( $since ) );
+			$rows = array_merge( $rows, $leads->list( $query, $scope )['rows'] );
+		}
+		$waited = static fn( array $row ): string => (string) ( $row['last_touch_at'] ?? $row['created_at'] );
+		usort( $rows, static fn( array $a, array $b ): int => strcmp( $waited( $a ), $waited( $b ) ) );
+		$rows   = array_slice( $rows, 0, self::QUIET );
 
 		$now = time();
 		$out = array();

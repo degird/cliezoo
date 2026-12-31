@@ -317,9 +317,9 @@ final class ClientActions {
 		global $wpdb;
 		$today = current_time( 'Y-m-d' );
 		$found = array();
-		$ask   = static function ( string $type, string $sql, array $args ) use ( $plugin, $actor, &$found, $wpdb ): void {
+		$take  = static function ( string $type, array $rows ) use ( $plugin, $actor, &$found ): void {
 			$entity = $plugin->entities()->get( $type );
-			foreach ( (array) $wpdb->get_results( $wpdb->prepare( $sql, $args ), ARRAY_A ) as $one ) { // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+			foreach ( $rows as $one ) {
 				if ( $plugin->policy()->can( $actor, Policy::VIEW, $entity, $one ) ) {
 					$found[] = array(
 						'type'  => $type,
@@ -332,12 +332,12 @@ final class ClientActions {
 		};
 		if ( $plugin->entities()->has( 'invoices' ) ) {
 			$table = $plugin->entities()->get( 'invoices' )->table();
-			$ask( 'invoices', "SELECT * FROM %i WHERE client_id = %d AND deleted_at IS NULL AND status IN ('open','sent','viewed','partly_paid','overdue') AND due_date >= %s ORDER BY due_date LIMIT 5", array( $table, (int) $row['id'], $today ) );
+			$take( 'invoices', (array) $wpdb->get_results( $wpdb->prepare( "SELECT * FROM %i WHERE client_id = %d AND deleted_at IS NULL AND status IN ('open','sent','viewed','partly_paid','overdue') AND due_date >= %s ORDER BY due_date LIMIT 5", $table, (int) $row['id'], $today ), ARRAY_A ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 		}
 		if ( $plugin->entities()->has( 'tasks' ) && $plugin->entities()->has( 'projects' ) ) {
 			$tasks    = $plugin->entities()->get( 'tasks' )->table();
 			$projects = $plugin->entities()->get( 'projects' )->table();
-			$ask( 'tasks', 'SELECT t.* FROM %i t JOIN %i p ON p.id = t.project_id WHERE p.client_id = %d AND t.deleted_at IS NULL AND t.completed_at IS NULL AND t.due_date >= %s ORDER BY t.due_date LIMIT 5', array( $tasks, $projects, (int) $row['id'], $today ) );
+			$take( 'tasks', (array) $wpdb->get_results( $wpdb->prepare( 'SELECT t.* FROM %i t JOIN %i p ON p.id = t.project_id WHERE p.client_id = %d AND t.deleted_at IS NULL AND t.completed_at IS NULL AND t.due_date >= %s ORDER BY t.due_date LIMIT 5', $tasks, $projects, (int) $row['id'], $today ), ARRAY_A ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 		}
 		usort( $found, static fn( array $a, array $b ): int => strcmp( $a['due'], $b['due'] ) );
 		return array_slice( $found, 0, 5 );
@@ -366,39 +366,44 @@ final class ClientActions {
 			return array( 'matches' => array() );
 		}
 
-		$where = array();
-		$args  = array();
+		$stem = '';
 		if ( '' !== $name ) {
 			// The first word is usually the company; the rest is "Ltd", "GmbH".
 			// Not a little word: "The Bluedot Agency" matched every client
 			// with "the" anywhere in it. Matched as the start of a word, not
 			// anywhere inside one (G-0325).
-			$words   = array_values(
+			$words = array_values(
 				array_filter(
 					(array) preg_split( '/\s+/u', $name ),
 					static fn( $word ): bool => mb_strlen( (string) $word ) >= 3 && ! in_array( mb_strtolower( (string) $word ), array( 'the', 'and', 'les', 'der', 'die', 'das' ), true )
 				)
 			);
-			$stem    = (string) ( $words[0] ?? $name );
-			$where[] = '( t.name LIKE %s OR t.name LIKE %s )';
-			$args[]  = $wpdb->esc_like( $stem ) . '%';
-			$args[]  = '% ' . $wpdb->esc_like( $stem ) . '%';
+			$stem  = (string) ( $words[0] ?? $name );
 		}
-		if ( '' !== $email ) {
-			$where[] = 't.email = %s';
-			$args[]  = $email;
-		}
-		if ( '' !== $site ) {
-			$host    = (string) ( wp_parse_url( $site, PHP_URL_HOST ) ?? $site );
-			$where[] = 't.website LIKE %s';
-			$args[]  = '%' . $wpdb->esc_like( (string) preg_replace( '/^www\./i', '', $host ) ) . '%';
-		}
+		$host = '' !== $site ? (string) preg_replace( '/^www\./i', '', (string) ( wp_parse_url( $site, PHP_URL_HOST ) ?? $site ) ) : '';
 
 		// Enough candidates for the permission check to leave some: twenty
 		// read first could all be clients this person may not see, and the
 		// real match behind them was never offered (G-0325).
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
-		$ids  = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( 'SELECT t.id FROM %i t WHERE t.deleted_at IS NULL AND ( ' . implode( ' OR ', $where ) . ' ) ORDER BY t.id DESC LIMIT 200', array_merge( array( $table ), $args ) ) ) ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+		$ids  = array_map(
+			'intval',
+			(array) $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+				$wpdb->prepare(
+					'SELECT t.id FROM %i t WHERE t.deleted_at IS NULL AND ('
+					. ' ( %d = 1 AND ( t.name LIKE %s OR t.name LIKE %s ) ) OR ( %d = 1 AND t.email = %s ) OR ( %d = 1 AND t.website LIKE %s )'
+					. ' ) ORDER BY t.id DESC LIMIT 200',
+					$table,
+					'' !== $name ? 1 : 0,
+					$wpdb->esc_like( $stem ) . '%',
+					'% ' . $wpdb->esc_like( $stem ) . '%',
+					'' !== $email ? 1 : 0,
+					$email,
+					'' !== $site ? 1 : 0,
+					'%' . $wpdb->esc_like( $host ) . '%'
+				)
+			)
+		);
 		$out  = array();
 		$skip = (string) ( $in['exclude'] ?? '' );
 		foreach ( $plugin->service( 'clients' )->repository()->find_many( $ids ) as $row ) {

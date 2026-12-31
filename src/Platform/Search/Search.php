@@ -337,76 +337,48 @@ final class Search {
 		if ( isset( $ops['type'] ) ) {
 			$type = $this->type_from_alias( $ops['type'] );
 		}
-		$where = array( 's.archived IN (0,1)' );
-		$args  = array();
-		if ( '' !== $type ) {
-			$where[] = 's.object_type = %s';
-			$args[]  = $type;
-		}
-		if ( isset( $ops['status'] ) ) {
-			$where[] = 's.status = %s';
-			$args[]  = $ops['status'];
-		}
 		// The studio's days, not UTC's: before:2026-03-01 is before that
 		// day's midnight where the studio is (G-0375).
 		// The date is read as a day where the studio is; turning it into a
 		// UTC moment first made it the day before west of Greenwich.
 		$before = isset( $ops['before'] ) ? $this->studio_day( (string) $ops['before'] ) : '';
-		if ( '' !== $before ) {
-			$where[] = 's.updated_at < %s';
-			$args[]  = get_gmt_from_date( $before . ' 00:00:00' );
-		}
-		$after = isset( $ops['after'] ) ? $this->studio_day( (string) $ops['after'] ) : '';
-		if ( '' !== $after ) {
-			$where[] = 's.updated_at > %s';
-			$args[]  = get_gmt_from_date( $after . ' 23:59:59' );
-		}
+		$after  = isset( $ops['after'] ) ? $this->studio_day( (string) $ops['after'] ) : '';
+		// Whose records: the company a client belongs to, the ones "client:"
+		// names, or — null — anybody's.
+		$clients = null;
 		if ( isset( $ops['client'] ) && $this->plugin->entities()->has( 'clients' ) ) {
-			$clients = $this->plugin->entities()->get( 'clients' )->table();
-			$where[] = "s.client_id IN (SELECT id FROM {$clients} WHERE name LIKE %s)";
-			$args[]  = '%' . $wpdb->esc_like( $ops['client'] ) . '%';
-		}
-		if ( isset( $ops['from'] ) ) {
-			$authors = $this->authors( $actor, $ops['from'] );
-			if ( ! $authors ) {
-				$where[] = '1=0';
-			} else {
-				$where[] = '(' . implode( ' OR ', array_fill( 0, count( $authors ), 's.authors LIKE %s' ) ) . ')';
-				foreach ( $authors as $author ) {
-					$args[] = '%|' . $author . '|%';
-				}
-			}
+			$clients = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( 'SELECT id FROM %i WHERE name LIKE %s', $this->plugin->entities()->get( 'clients' )->table(), '%' . $wpdb->esc_like( $ops['client'] ) . '%' ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 		}
 		if ( $actor->is_client() ) {
-			$where[] = 's.client_id = %d';
-			$args[]  = $actor->active_client_id;
+			$own     = (int) $actor->active_client_id;
+			$clients = null === $clients || in_array( $own, $clients, true ) ? array( $own ) : array();
 		}
+		$authors = isset( $ops['from'] ) ? $this->authors( $actor, $ops['from'] ) : null;
+		$only    = array(
+			'type'    => $type,
+			'status'  => $ops['status'] ?? null,
+			'before'  => '' !== $before ? get_gmt_from_date( $before . ' 00:00:00' ) : '',
+			'after'   => '' !== $after ? get_gmt_from_date( $after . ' 23:59:59' ) : '',
+			'clients' => $clients,
+			'authors' => $authors,
+		);
 		// Staff also match the text kept from clients: internal notes and
 		// custom fields clients are not shown. A client never does.
 		$staff   = ! $actor->is_client();
 		$results = array();
-		if ( mb_strlen( $text ) >= 3 ) {
+		// Nobody by that name, or no such client: nothing is theirs.
+		$nobody = array() === $clients || array() === $authors;
+		// SQLite has no FULLTEXT: asking it is a database error on the page.
+		$fulltext = ! ( defined( 'DB_ENGINE' ) && 'sqlite' === DB_ENGINE );
+		if ( $fulltext && ! $nobody && mb_strlen( $text ) >= 3 ) {
 			$boolean = implode( ' ', array_map( static fn( string $w ): string => '+' . preg_replace( '/[+\-><()~*"@]/', '', $w ) . '*', array_filter( explode( ' ', $text ) ) ) );
-			$match   = 'MATCH (s.title, s.body, s.keywords) AGAINST (%s IN BOOLEAN MODE)';
-			$terms   = array( $boolean );
-			if ( $staff ) {
-				$match = "({$match} + MATCH (s.staff_body) AGAINST (%s IN BOOLEAN MODE))";
-				$terms = array( $boolean, $boolean );
-			}
-			$sql     = 'SELECT s.object_type, s.object_id FROM %i s WHERE ' . implode( ' AND ', array_merge( $where, array( "{$match} > 0" ) ) ) . " ORDER BY {$match} DESC, s.updated_at DESC LIMIT %d OFFSET %d";
-			$results = $this->seen_by( $actor, $sql, array_merge( $args, $terms, $terms ), $limit );
+			$results = $this->seen_by( $actor, fn( int $page, int $skip ): array => $this->matching( $boolean, $staff, $only, $page, $skip ), $limit );
 		}
 		// LIKE fallback: short queries, stopwords, rows FULLTEXT has not
 		// seen yet, hosts without FULLTEXT, and matches none of which this
 		// person may open.
-		if ( ! $results ) {
-			if ( '' !== $text ) {
-				$like    = '%' . $wpdb->esc_like( $text ) . '%';
-				$where[] = $staff ? '(s.title LIKE %s OR s.keywords LIKE %s OR s.body LIKE %s OR s.staff_body LIKE %s)' : '(s.title LIKE %s OR s.keywords LIKE %s OR s.body LIKE %s)';
-				$args    = array_merge( $args, array_fill( 0, $staff ? 4 : 3, $like ) );
-			}
-			$sql     = 'SELECT s.object_type, s.object_id FROM %i s WHERE ' . implode( ' AND ', $where ) . ' ORDER BY s.updated_at DESC LIMIT %d OFFSET %d';
-			$results = $this->seen_by( $actor, $sql, $args, $limit );
+		if ( ! $nobody && ! $results ) {
+			$results = $this->seen_by( $actor, fn( int $page, int $skip ): array => $this->holding( $text, $staff, $only, $page, $skip ), $limit );
 		}
 		if ( '' !== trim( $q ) && ! $actor->is_guest() ) {
 			$this->remember( $actor, $q );
@@ -421,23 +393,115 @@ final class Search {
 	}
 
 	/**
+	 * A page of the index's rows that match the words, the best first.
+	 *
+	 * @param string               $words Words, as BOOLEAN MODE reads them.
+	 * @param bool                 $staff Whether the text kept from clients counts.
+	 * @param array<string, mixed> $only  What the search is narrowed to.
+	 * @param int                  $page  How many rows.
+	 * @param int                  $skip  How many before them.
+	 * @return array<int, array<string, mixed>>
+	 */
+	private function matching( string $words, bool $staff, array $only, int $page, int $skip ): array {
+		global $wpdb;
+		$clients = $only['clients'] ?? array( 0 );
+		$authors = array_map( static fn( int $id ): string => '%|' . $id . '|%', $only['authors'] ?? array( 0 ) );
+		return (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				'SELECT s.object_type, s.object_id FROM %i s'
+				. ' WHERE ( MATCH (s.title, s.body, s.keywords) AGAINST (%s IN BOOLEAN MODE) + %d * MATCH (s.staff_body) AGAINST (%s IN BOOLEAN MODE) ) > 0'
+				. " AND ( %s = '' OR s.object_type = %s ) AND ( %d = 0 OR s.status = %s ) AND ( %d = 0 OR s.updated_at < %s ) AND ( %d = 0 OR s.updated_at > %s )"
+				. ' AND ( %d = 0 OR s.client_id IN (' . implode( ',', array_fill( 0, count( $clients ), '%d' ) ) . ') )'
+				. ' AND ( %d = 0 OR ' . implode( ' OR ', array_fill( 0, count( $authors ), 's.authors LIKE %s' ) ) . ' )'
+				. ' ORDER BY ( MATCH (s.title, s.body, s.keywords) AGAINST (%s IN BOOLEAN MODE) + %d * MATCH (s.staff_body) AGAINST (%s IN BOOLEAN MODE) ) DESC, s.updated_at DESC LIMIT %d OFFSET %d',
+				array_merge(
+					array( $this->table(), $words, $staff ? 1 : 0, $words ),
+					$this->narrowed( $only ),
+					array( null === $only['clients'] ? 0 : 1 ),
+					$clients,
+					array( null === $only['authors'] ? 0 : 1 ),
+					$authors,
+					array( $words, $staff ? 1 : 0, $words, $page, $skip )
+				)
+			),
+			ARRAY_A
+		);
+	}
+
+	/**
+	 * A page of the index's rows that hold the text as it was typed, the
+	 * newest first; every row when nothing was.
+	 *
+	 * @param string               $text  The text.
+	 * @param bool                 $staff Whether the text kept from clients counts.
+	 * @param array<string, mixed> $only  What the search is narrowed to.
+	 * @param int                  $page  How many rows.
+	 * @param int                  $skip  How many before them.
+	 * @return array<int, array<string, mixed>>
+	 */
+	private function holding( string $text, bool $staff, array $only, int $page, int $skip ): array {
+		global $wpdb;
+		$clients = $only['clients'] ?? array( 0 );
+		$authors = array_map( static fn( int $id ): string => '%|' . $id . '|%', $only['authors'] ?? array( 0 ) );
+		$like    = '%' . $wpdb->esc_like( $text ) . '%';
+		return (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				'SELECT s.object_type, s.object_id FROM %i s'
+				. ' WHERE ( %d = 0 OR s.title LIKE %s OR s.keywords LIKE %s OR s.body LIKE %s OR ( %d = 1 AND s.staff_body LIKE %s ) )'
+				. " AND ( %s = '' OR s.object_type = %s ) AND ( %d = 0 OR s.status = %s ) AND ( %d = 0 OR s.updated_at < %s ) AND ( %d = 0 OR s.updated_at > %s )"
+				. ' AND ( %d = 0 OR s.client_id IN (' . implode( ',', array_fill( 0, count( $clients ), '%d' ) ) . ') )'
+				. ' AND ( %d = 0 OR ' . implode( ' OR ', array_fill( 0, count( $authors ), 's.authors LIKE %s' ) ) . ' )'
+				. ' ORDER BY s.updated_at DESC LIMIT %d OFFSET %d',
+				array_merge(
+					array( $this->table(), '' !== $text ? 1 : 0, $like, $like, $like, $staff ? 1 : 0, $like ),
+					$this->narrowed( $only ),
+					array( null === $only['clients'] ? 0 : 1 ),
+					$clients,
+					array( null === $only['authors'] ? 0 : 1 ),
+					$authors,
+					array( $page, $skip )
+				)
+			),
+			ARRAY_A
+		);
+	}
+
+	/**
+	 * What a search is narrowed to, as its queries take it: each condition's
+	 * switch (0 when nobody asked), then its value.
+	 *
+	 * @param array<string, mixed> $only type, status, before, after.
+	 * @return array<int, int|string>
+	 */
+	private function narrowed( array $only ): array {
+		return array(
+			(string) $only['type'],
+			(string) $only['type'],
+			null === $only['status'] ? 0 : 1,
+			(string) $only['status'],
+			'' === $only['before'] ? 0 : 1,
+			'' === $only['before'] ? '9999-12-31 23:59:59' : $only['before'],
+			'' === $only['after'] ? 0 : 1,
+			'' === $only['after'] ? '1000-01-01 00:00:00' : $only['after'],
+		);
+	}
+
+	/**
 	 * The first results of a query this person may open, read a page of
 	 * candidates at a time. Cut at sixty candidates before the check, a
 	 * narrow scope got nothing while matches it may open sat further down
 	 * (G-0375). Ten pages at most, so a search stays a search.
 	 *
-	 * @param Actor             $actor Actor.
-	 * @param string            $sql   Ends in LIMIT %d OFFSET %d.
-	 * @param array<int, mixed> $args  Its other values.
-	 * @param int               $limit How many results.
+	 * @param Actor    $actor Actor.
+	 * @param callable $read  Reads a page: how many rows, how many before them.
+	 * @param int      $limit How many results.
 	 * @return array<int, array<string, mixed>>
 	 */
-	private function seen_by( Actor $actor, string $sql, array $args, int $limit ): array {
-		global $wpdb;
+	private function seen_by( Actor $actor, callable $read, int $limit ): array {
 		$page    = max( 1, $limit * 3 );
 		$results = array();
 		for ( $round = 0; $round < 10; $round++ ) {
-			$candidates = (array) $wpdb->get_results( $wpdb->prepare( $sql, array_merge( array( $this->table() ), $args, array( $page, $round * $page ) ) ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+			$candidates = $read( $page, $round * $page );
 			$by_type    = array();
 			foreach ( $candidates as $candidate ) {
 				$by_type[ (string) $candidate['object_type'] ][] = (int) $candidate['object_id'];
@@ -479,21 +543,26 @@ final class Search {
 			return array();
 		}
 		$entity = $this->plugin->entities()->get( $name );
-		$scope  = $this->plugin->policy()->scope( $actor, $entity );
-		if ( null !== $scope && '1=0' === $scope[0] ) {
+		$ids    = $this->plugin->policy()->visible( $actor, $entity, $ids );
+		if ( ! $ids ) {
 			return array();
 		}
 		// What an entity does not have is asked for as its id, and not used.
 		$titled   = $entity->has_column( $entity->title_field );
 		$numbered = '' !== $entity->series;
-		$where    = 't.id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')' . ( $entity->soft_delete ? ' AND t.deleted_at IS NULL' : '' );
-		$args     = $ids;
-		if ( null !== $scope ) {
-			$where .= ' AND (' . $scope[0] . ')';
-			$args   = array_merge( $args, $scope[1] );
-		}
-		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT t.id, t.uid, t.%i AS label, t.%i AS number, t.%i AS archived_at FROM %i t WHERE {$where}", array_merge( array( $titled ? $entity->title_field : 'id', $numbered ? 'number' : 'id', $entity->soft_delete ? 'archived_at' : 'id', $entity->table() ), $args ) ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
-		$out  = array();
+		$soft     = $entity->soft_delete;
+		$rows     = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				'SELECT t.id, t.uid, t.%i AS label, t.%i AS number, t.%i AS archived_at FROM %i t WHERE t.id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ') AND ( %d = 0 OR t.%i IS NULL )',
+				array_merge(
+					array( $titled ? $entity->title_field : 'id', $numbered ? 'number' : 'id', $soft ? 'archived_at' : 'id', $entity->table() ),
+					$ids,
+					array( $soft ? 1 : 0, $soft ? 'deleted_at' : 'id' )
+				)
+			),
+			ARRAY_A
+		);
+		$out      = array();
 		foreach ( $rows as $row ) {
 			$out[ (int) $row['id'] ] = array(
 				'type'       => $name,

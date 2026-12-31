@@ -5,7 +5,7 @@ Tags: crm, client portal, invoices, projects, time tracking
 Requires at least: 7.0
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 1.0.5
+Stable tag: 1.0.6
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -374,6 +374,12 @@ The PHP libraries ship as readable source, installed with Composer (`composer.js
 
 == Changelog ==
 
+= 1.0.6 =
+* Fixed: somebody who may see only their own leads could be shown leads of theirs that are deleted, closed or were spoken to lately in the list of leads nobody has rung back. In the same way, the invoice totals could count drafts, void and deleted invoices of theirs. What a person may see is now always one condition of its own in a query.
+* Fixed: revenue by month showed a row for each named invoice instead of one row for the month.
+* Fixed: on SQLite, which WordPress Playground uses, only the first client, project or invoice could be saved, and reports by month and search gave a database error.
+* The text of database queries is fixed, with a placeholder for every value, table and column. Lists that depend on what a person may see and on filters are read in one place.
+
 = 1.0.5 =
 * Activation does far less work, and never keeps one request busy for long: on a very slow server it stops after a few seconds and goes on by itself with the next page that is opened. On a large network, sites that activation had no time for are set up the first time they are opened.
 * Every database query is prepared by WordPress where it is run, with table and column names bound as identifiers (`%i`) and every id in a list bound by its own placeholder.
@@ -426,6 +432,9 @@ The PHP libraries ship as readable source, installed with Composer (`composer.js
 * First release.
 
 == Upgrade Notice ==
+
+= 1.0.6 =
+Fixes which leads and invoice totals are shown to people who may see only their own records, and simplifies the database queries. Recommended for everyone.
 
 = 1.0.5 =
 Faster activation, which continues by itself on very slow servers, and stricter database queries. Recommended for everyone.

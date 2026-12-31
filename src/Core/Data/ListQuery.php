@@ -54,7 +54,8 @@ final class ListQuery {
 	public int $limit = 50;
 
 	/**
-	 * Which rows: active | archived | trash | all (non-trashed incl. archived).
+	 * Which rows: active | archived | trash | all (non-trashed incl. archived)
+	 * | any (trashed too; set by code, never taken from a request).
 	 *
 	 * @var string
 	 */

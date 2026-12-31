@@ -152,10 +152,9 @@ final class Health {
 				}
 				$names     = array_map( 'strval', (array) $columns );
 				$pairs     = array_merge( ...array_map( static fn( string $one ): array => array( $one, $one ), $names ) );
-				$marks     = implode( ', ', array_fill( 0, count( $names ), '%i' ) );
 				$list      = implode( ', ', $names );
-				$set       = implode( ' AND ', array_fill( 0, count( $names ), "%i IS NOT NULL AND %i <> ''" ) );
-				$twice     = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM ( SELECT 1 FROM %i WHERE {$set} GROUP BY {$marks} HAVING COUNT(*) > 1 ) AS twice", array_merge( array( $table ), $pairs, $names ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+				$args      = array_merge( array( $table ), $pairs, $names );
+				$twice     = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM ( SELECT 1 FROM %i WHERE ' . implode( ' AND ', array_fill( 0, count( $names ), "%i IS NOT NULL AND %i <> ''" ) ) . ' GROUP BY ' . implode( ', ', array_fill( 0, count( $names ), '%i' ) ) . ' HAVING COUNT(*) > 1 ) AS twice', $args ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- Cliezoo's own tables; array_fill() writes the rest of the placeholders.
 				$missing[] = sprintf(
 					/* translators: 1: a kind of record, 2: a column, 3: how many values are used twice. */
 					__( '%1$s by %2$s (%3$d used more than once)', 'cliezoo' ),

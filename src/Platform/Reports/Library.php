@@ -9,6 +9,7 @@ declare( strict_types=1 );
 
 namespace Cliezoo\Platform\Reports;
 
+use Cliezoo\Core\Data\ListQuery;
 use Cliezoo\Core\Plugin;
 use Cliezoo\Platform\CustomFields\CustomFields;
 use Cliezoo\Platform\Permissions\Actor;
@@ -59,111 +60,57 @@ final class Library {
 	}
 
 	/**
-	 * A table as a report's SQL names it: "{invoices}". ask() binds the real
-	 * name, from the entity, where it stands.
+	 * An entity's table.
 	 *
 	 * @param string $entity Entity name.
 	 * @return string
 	 */
 	private function table( string $entity ): string {
-		return '{' . $entity . '}';
+		return $this->plugin->entities()->get( $entity )->table();
 	}
 
 	/**
-	 * Runs one query and gives back its rows.
+	 * The days a report is about, as its queries take them: whether any were
+	 * given (1 or 0), the first and the last. A side nobody gave is before,
+	 * or after, every day there is.
 	 *
-	 * Each table is bound like any other value, as an identifier (%i), in its
-	 * own place among the arguments.
-	 *
-	 * @param string            $sql  The query, its tables as table() names them.
-	 * @param array<int, mixed> $args Its arguments.
-	 * @return array<int, array<string, mixed>>
-	 */
-	private function ask( string $sql, array $args = array() ): array {
-		global $wpdb;
-		$bound = array();
-		$sql   = (string) preg_replace_callback(
-			'/\{([a-z_]+)\}|%%|%[dsfi]/',
-			function ( array $found ) use ( &$bound, &$args ): string {
-				if ( isset( $found[1] ) ) {
-					$bound[] = $this->plugin->entities()->get( $found[1] )->table();
-					return '%i';
-				}
-				if ( '%%' !== $found[0] ) {
-					$bound[] = array_shift( $args );
-				}
-				return $found[0];
-			},
-			$sql
-		);
-		$rows  = $wpdb->get_results( $wpdb->prepare( $sql, $bound ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
-		return (array) $rows;
-	}
-
-	/**
-	 * A "between these days" clause for a column, where days were given.
-	 *
-	 * @param string                                         $column The column.
 	 * @param array{from: string, to: string, label: string} $range  The stretch.
-	 * @param array<int, mixed>                              $args   Arguments, added to.
-	 * @return string
+	 * @param bool                                           $moment Whether the column is a time rather than a day.
+	 * @return array{0: int, 1: string, 2: string}
 	 */
-	private function between( string $column, array $range, array &$args ): string {
-		$sql = '';
+	private function days( array $range, bool $moment = false ): array {
+		$from = (string) $range['from'];
+		$to   = (string) $range['to'];
 		// A moment (sent_at, completed_at, created_at) is kept in UTC and the
 		// range is the studio's days, so its bounds are those days in UTC.
 		// Compared with the bare dates, a quote sent on the last day was left
 		// out, and DATE() of a UTC time put a task finished in the evening
 		// west of Greenwich on the next day (E-0045, E-0067).
-		$moment = (bool) preg_match( '/_at$/', $column );
-		if ( '' !== $range['from'] ) {
-			$sql   .= " AND {$column} >= %s";
-			$args[] = $moment ? get_gmt_from_date( substr( (string) $range['from'], 0, 10 ) . ' 00:00:00' ) : $range['from'];
-		}
-		if ( '' !== $range['to'] ) {
-			$sql   .= " AND {$column} <= %s";
-			$args[] = $moment ? get_gmt_from_date( substr( (string) $range['to'], 0, 10 ) . ' 23:59:59' ) : $range['to'];
-		}
-		return $sql;
+		return array(
+			'' !== $from || '' !== $to ? 1 : 0,
+			'' === $from ? '1000-01-01' : ( $moment ? get_gmt_from_date( substr( $from, 0, 10 ) . ' 00:00:00' ) : $from ),
+			'' === $to ? '9999-12-31' : ( $moment ? get_gmt_from_date( substr( $to, 0, 10 ) . ' 23:59:59' ) : $to ),
+		);
 	}
 
 	/**
-	 * Only the money in the currency being read, as a WHERE condition.
-	 *
-	 * @param string               $column The currency column.
-	 * @param array<string, mixed> $in     The report's input.
-	 * @param array<int, mixed>    $args   Arguments, added to.
-	 * @return string
-	 */
-	private function in_currency( string $column, array $in, array &$args ): string {
-		$sql = $this->currency_is( $column, $in, $args );
-		return '' === $sql ? '' : ' AND ' . $sql;
-	}
-
-	/**
-	 * Whether a row is in the currency being read, as a condition.
+	 * The currency being read, as the queries take it: its code, or '' when
+	 * none was asked for, and whether it is the workspace's own (1 or 0).
 	 *
 	 * Pounds and euros do not add up, and there is no rate here to make them:
 	 * a report is read one currency at a time. A record with no currency of
 	 * its own is in the workspace's. Every money report added them together
 	 * and labelled the sum in the workspace's currency.
 	 *
-	 * @param string               $column The currency column.
-	 * @param array<string, mixed> $in     The report's input.
-	 * @param array<int, mixed>    $args   Arguments, added to.
-	 * @return string '' when no currency was asked for.
+	 * @param array<string, mixed> $in The report's input.
+	 * @return array{0: string, 1: int}
 	 */
-	private function currency_is( string $column, array $in, array &$args ): string {
+	private function money( array $in ): array {
 		$want = strtoupper( (string) ( $in['currency'] ?? '' ) );
-		if ( '' === $want ) {
-			return '';
-		}
-		$args[] = $want;
-		$home   = strtoupper( (string) $this->plugin->settings()->get( 'workspace', 'currency', 'USD' ) );
-		return $want === $home
-			? "( {$column} = %s OR {$column} = '' OR {$column} IS NULL )"
-			: "{$column} = %s";
+		$home = strtoupper( (string) $this->plugin->settings()->get( 'workspace', 'currency', 'USD' ) );
+		return array( $want, $want === $home ? 1 : 0 );
 	}
+
 
 	/**
 	 * The studio's own fields on a client, as ways to group what it was
@@ -886,41 +833,46 @@ final class Library {
 	 * @return array<string, mixed>
 	 */
 	private function lead_sources( array $in ): array {
-		$args   = array();
-		$where  = 'l.deleted_at IS NULL';
-		$where .= $this->between( 'l.created_at', $in['range'], $args );
-		$leads  = $this->table( 'leads' );
-		$bills  = $this->table( 'invoices' );
-		$money  = array();
-		$here   = $this->in_currency( 'i.currency', $in, $money );
+		global $wpdb;
+		$leads                      = $this->table( 'leads' );
+		list( $ranged, $from, $to ) = $this->days( $in['range'], true );
+		list( $want, $home )        = $this->money( $in );
 
 		// The money is what the client the lead became has been invoiced —
 		// not the budget the lead mentioned. A budget is what somebody said
 		// on the phone, and a report that treats it as revenue is a report
 		// that lies in the studio's favour.
-		$rows = $this->ask(
-			'SELECT COALESCE(NULLIF(l.source, \'\'), \'unknown\') AS name,'
-			. ' COUNT(*) AS leads,'
-			. ' SUM(CASE WHEN l.client_id IS NOT NULL THEN 1 ELSE 0 END) AS won,'
-			. ' COALESCE(SUM('
-			// A client's invoices are credited once, to the first lead that
-			// became it: two leads of one client (after a merge, say) added
-			// its billing in twice (F-0096).
-			. " CASE WHEN l.client_id IS NOT NULL AND l.id = (SELECT MIN(l2.id) FROM {$leads} l2 WHERE l2.client_id = l.client_id AND l2.deleted_at IS NULL) THEN ("
-			. "     SELECT COALESCE(SUM(i.total),0) FROM {$bills} i"
-			. '     WHERE i.client_id = l.client_id AND i.deleted_at IS NULL'
-			. "       AND i.finalized_at IS NOT NULL AND i.status NOT IN ('void','uncollectible'){$here}"
-			. '   ) ELSE 0 END'
-			. '), 0) AS invoiced'
-			. " FROM {$leads} l WHERE {$where}"
-			// Grouped by the expression rather than by the alias: a lead has
-			// a column called `name` of its own, and "GROUP BY name" binds to
-			// that first — which quietly gave one row per person instead of
-			// one row per source.
-			. " GROUP BY COALESCE(NULLIF(l.source, ''), 'unknown')"
-			. ' ORDER BY leads DESC LIMIT ' . self::ROWS,
-			// The currency is asked in the SELECT, before the WHERE's days.
-			array_merge( $money, $args )
+		//
+		// A client's invoices are credited once, to the first lead that became
+		// it: two leads of one client (after a merge, say) added its billing in
+		// twice (F-0096).
+		//
+		// Grouped by the expression rather than by the alias: a lead has a
+		// column called `name` of its own, and "GROUP BY name" binds to that
+		// first — which quietly gave one row per person instead of one row per
+		// source.
+		$rows = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				"SELECT COALESCE(NULLIF(l.source, ''), 'unknown') AS name, COUNT(*) AS leads,"
+				. ' SUM(CASE WHEN l.client_id IS NOT NULL THEN 1 ELSE 0 END) AS won,'
+				. ' COALESCE(SUM(CASE WHEN l.client_id IS NOT NULL AND l.id = (SELECT MIN(l2.id) FROM %i l2 WHERE l2.client_id = l.client_id AND l2.deleted_at IS NULL) THEN ('
+				. ' SELECT COALESCE(SUM(i.total),0) FROM %i i WHERE i.client_id = l.client_id AND i.deleted_at IS NULL'
+				. " AND i.finalized_at IS NOT NULL AND i.status NOT IN ('void','uncollectible') AND ( %s = '' OR i.currency = %s OR ( %d = 1 AND COALESCE(i.currency, '') = '' ) )"
+				. ' ) ELSE 0 END), 0) AS invoiced'
+				. ' FROM %i l WHERE l.deleted_at IS NULL AND ( %d = 0 OR l.created_at BETWEEN %s AND %s )'
+				. " GROUP BY COALESCE(NULLIF(l.source, ''), 'unknown') ORDER BY leads DESC LIMIT %d",
+				$leads,
+				$this->table( 'invoices' ),
+				$want,
+				$want,
+				$home,
+				$leads,
+				$ranged,
+				$from,
+				$to,
+				self::ROWS
+			),
+			ARRAY_A
 		);
 
 		$out = array();
@@ -951,25 +903,25 @@ final class Library {
 	 * @return array<string, mixed>
 	 */
 	private function pipeline_by_stage( array $in ): array {
-		$args  = array();
-		$where = "d.deleted_at IS NULL AND d.status = 'open'";
+		global $wpdb;
+		list( $want, $home ) = $this->money( $in );
 		// Not by when a deal was made: open last month and open now is in
 		// the pipeline now, and the default stretch of days left it out.
-		$where .= $this->in_currency( 'd.currency', $in, $args );
-		$deals  = $this->table( 'deals' );
-		$stages = $this->table( 'pipeline_stages' );
-
-		$rows = $this->ask(
-			'SELECT COALESCE(NULLIF(s.name, \'\'), \'no stage\') AS name,'
-			. ' COUNT(*) AS deals,'
-			. ' COALESCE(SUM(d.value), 0) AS value,'
-			. ' COALESCE(SUM(d.expected_value), 0) AS expected'
-			. " FROM {$deals} d"
-			. " LEFT JOIN {$stages} s ON s.id = d.stage_id"
-			. " WHERE {$where}"
-			. ' GROUP BY COALESCE(NULLIF(s.name, \'\'), \'no stage\'), s.position'
-			. ' ORDER BY s.position ASC LIMIT ' . self::ROWS,
-			$args
+		$rows = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				"SELECT COALESCE(NULLIF(s.name, ''), 'no stage') AS name, COUNT(*) AS deals,"
+				. ' COALESCE(SUM(d.value), 0) AS value, COALESCE(SUM(d.expected_value), 0) AS expected'
+				. ' FROM %i d LEFT JOIN %i s ON s.id = d.stage_id'
+				. " WHERE d.deleted_at IS NULL AND d.status = 'open' AND ( %s = '' OR d.currency = %s OR ( %d = 1 AND COALESCE(d.currency, '') = '' ) )"
+				. " GROUP BY COALESCE(NULLIF(s.name, ''), 'no stage'), s.position ORDER BY s.position ASC LIMIT %d",
+				$this->table( 'deals' ),
+				$this->table( 'pipeline_stages' ),
+				$want,
+				$want,
+				$home,
+				self::ROWS
+			),
+			ARRAY_A
 		);
 
 		$out = array();
@@ -996,24 +948,29 @@ final class Library {
 	 * @return array<string, mixed>
 	 */
 	private function quote_conversion( array $in ): array {
-		$args   = array();
-		$where  = 'd.deleted_at IS NULL AND d.sent_at IS NOT NULL';
-		$where .= $this->between( 'd.sent_at', $in['range'], $args );
-		$docs   = $this->table( 'documents' );
+		global $wpdb;
+		list( $ranged, $from, $to ) = $this->days( $in['range'], true );
+		list( $want, $home )        = $this->money( $in );
 		// Every quote counts towards the rate; only the value is added up,
 		// and only in the currency being read.
-		$money = array();
-		$here  = $this->currency_is( 'd.currency', $in, $money );
-		$here  = '' === $here ? '1=1' : $here;
-
-		$rows = $this->ask(
-			'SELECT d.kind AS name, COUNT(*) AS sent,'
-			. ' SUM(CASE WHEN d.accepted_at IS NOT NULL OR d.declined_at IS NOT NULL THEN 1 ELSE 0 END) AS answered,'
-			. ' SUM(CASE WHEN d.accepted_at IS NOT NULL THEN 1 ELSE 0 END) AS accepted,'
-			. " COALESCE(SUM(CASE WHEN d.accepted_at IS NOT NULL AND {$here} THEN d.value ELSE 0 END), 0) AS value"
-			. " FROM {$docs} d WHERE {$where}"
-			. ' GROUP BY d.kind ORDER BY sent DESC LIMIT ' . self::ROWS,
-			array_merge( $money, $args )
+		$rows = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				'SELECT d.kind AS name, COUNT(*) AS sent,'
+				. ' SUM(CASE WHEN d.accepted_at IS NOT NULL OR d.declined_at IS NOT NULL THEN 1 ELSE 0 END) AS answered,'
+				. ' SUM(CASE WHEN d.accepted_at IS NOT NULL THEN 1 ELSE 0 END) AS accepted,'
+				. " COALESCE(SUM(CASE WHEN d.accepted_at IS NOT NULL AND ( %s = '' OR d.currency = %s OR ( %d = 1 AND COALESCE(d.currency, '') = '' ) ) THEN d.value ELSE 0 END), 0) AS value"
+				. ' FROM %i d WHERE d.deleted_at IS NULL AND d.sent_at IS NOT NULL AND ( %d = 0 OR d.sent_at BETWEEN %s AND %s )'
+				. ' GROUP BY d.kind ORDER BY sent DESC LIMIT %d',
+				$want,
+				$want,
+				$home,
+				$this->table( 'documents' ),
+				$ranged,
+				$from,
+				$to,
+				self::ROWS
+			),
+			ARRAY_A
 		);
 
 		$out = array();
@@ -1039,32 +996,31 @@ final class Library {
 	 * @return array<string, mixed>
 	 */
 	private function milestone_status( array $in ): array {
-		$args   = array();
-		$where  = 'm.deleted_at IS NULL';
-		$where .= $this->between( 'm.due_date', $in['range'], $args );
-		$table  = $this->table( 'milestones' );
+		global $wpdb;
+		list( $ranged, $from, $to ) = $this->days( $in['range'] );
 
 		// A milestone has no status column: closing one is a decision with a
 		// name and a time on it, so the state is read off that stamp rather than
-		// from a word somebody set separately and might not have.
-		$rows = $this->ask(
-			'SELECT CASE WHEN m.closed_at IS NOT NULL THEN %s ELSE %s END AS name,'
-			. ' COUNT(*) AS milestones,'
-			. ' SUM(CASE WHEN m.closed_at IS NULL AND m.due_date IS NOT NULL'
-			// Late by the studio's day, not the database's; and grouped by
-			// the state, not by the milestone's own name, which a column of
-			// the same name would otherwise be.
-			. '   AND m.due_date < %s THEN 1 ELSE 0 END) AS late'
-			. " FROM {$table} m WHERE {$where}"
-			. ' GROUP BY 1 ORDER BY milestones DESC LIMIT ' . self::ROWS,
-			array_merge(
-				array(
-					__( 'Completed', 'cliezoo' ),
-					__( 'Still open', 'cliezoo' ),
-					current_time( 'Y-m-d' ),
-				),
-				$args
-			)
+		// from a word somebody set separately and might not have. Late by the
+		// studio's day, not the database's; and grouped by the state, not by
+		// the milestone's own name, which a column of the same name would
+		// otherwise be.
+		$rows = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				'SELECT CASE WHEN m.closed_at IS NOT NULL THEN %s ELSE %s END AS name, COUNT(*) AS milestones,'
+				. ' SUM(CASE WHEN m.closed_at IS NULL AND m.due_date IS NOT NULL AND m.due_date < %s THEN 1 ELSE 0 END) AS late'
+				. ' FROM %i m WHERE m.deleted_at IS NULL AND ( %d = 0 OR m.due_date BETWEEN %s AND %s )'
+				. ' GROUP BY 1 ORDER BY milestones DESC LIMIT %d',
+				__( 'Completed', 'cliezoo' ),
+				__( 'Still open', 'cliezoo' ),
+				current_time( 'Y-m-d' ),
+				$this->table( 'milestones' ),
+				$ranged,
+				$from,
+				$to,
+				self::ROWS
+			),
+			ARRAY_A
 		);
 
 		$out = array();
@@ -1094,45 +1050,51 @@ final class Library {
 	 * @return array<string, mixed>
 	 */
 	private function sales_performance( array $in ): array {
-		$args   = array();
-		$where  = "d.deleted_at IS NULL AND d.status IN ('won','lost','abandoned')";
-		$where .= $this->between( 'd.closed_on', $in['range'], $args );
-		$deals  = $this->table( 'deals' );
-		$people = $this->table( 'members' );
+		global $wpdb;
+		$deals                      = $this->table( 'deals' );
+		list( $ranged, $from, $to ) = $this->days( $in['range'] );
+		list( $want, $home )        = $this->money( $in );
 		// Counted in every currency — a win is a win — and added up only in
-		// the one being read.
-		$money = array();
-		$here  = $this->currency_is( 'd.currency', $in, $money );
-		$here  = '' === $here ? '1=1' : $here;
-		$again = array();
-		$this->currency_is( 'd.currency', $in, $again );
-
-		$rows = $this->ask(
-			'SELECT d.owner_id AS who, COALESCE(NULLIF(MAX(m.name), \'\'), \'unassigned\') AS name,'
-			. ' COUNT(*) AS decided,'
-			. " SUM(CASE WHEN d.status = 'won' THEN 1 ELSE 0 END) AS won,"
-			. " SUM(CASE WHEN d.status = 'won' AND {$here} THEN 1 ELSE 0 END) AS won_here,"
-			. " COALESCE(SUM(CASE WHEN d.status = 'won' AND {$here} THEN d.value ELSE 0 END), 0) AS value,"
-			. ' AVG(CASE WHEN d.closed_on IS NOT NULL THEN DATEDIFF(d.closed_on, DATE(d.created_at)) END) AS days'
-			. " FROM {$deals} d"
-			. " LEFT JOIN {$people} m ON m.id = d.owner_id"
-			. " WHERE {$where}"
-			// By the person, not by their name: two people called Priya are
-			// two rows, and were one.
-			. ' GROUP BY d.owner_id'
-			. ' ORDER BY value DESC LIMIT ' . self::ROWS,
-			array_merge( $money, $again, $args )
+		// the one being read. By the person, not by their name: two people
+		// called Priya are two rows, and were one.
+		$rows = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				"SELECT d.owner_id AS who, COALESCE(NULLIF(MAX(m.name), ''), 'unassigned') AS name, COUNT(*) AS decided,"
+				. " SUM(CASE WHEN d.status = 'won' THEN 1 ELSE 0 END) AS won,"
+				. " SUM(CASE WHEN d.status = 'won' AND ( %s = '' OR d.currency = %s OR ( %d = 1 AND COALESCE(d.currency, '') = '' ) ) THEN 1 ELSE 0 END) AS won_here,"
+				. " COALESCE(SUM(CASE WHEN d.status = 'won' AND ( %s = '' OR d.currency = %s OR ( %d = 1 AND COALESCE(d.currency, '') = '' ) ) THEN d.value ELSE 0 END), 0) AS value,"
+				. ' AVG(CASE WHEN d.closed_on IS NOT NULL THEN DATEDIFF(d.closed_on, DATE(d.created_at)) END) AS days'
+				. ' FROM %i d LEFT JOIN %i m ON m.id = d.owner_id'
+				. " WHERE d.deleted_at IS NULL AND d.status IN ('won','lost','abandoned') AND ( %d = 0 OR d.closed_on BETWEEN %s AND %s )"
+				. ' GROUP BY d.owner_id ORDER BY value DESC LIMIT %d',
+				$want,
+				$want,
+				$home,
+				$want,
+				$want,
+				$home,
+				$deals,
+				$this->table( 'members' ),
+				$ranged,
+				$from,
+				$to,
+				self::ROWS
+			),
+			ARRAY_A
 		);
 
 		// What each person has open now, in this currency: the other half of
 		// how fast money comes through their pipeline.
-		$live = array();
-		$open = $this->ask(
-			'SELECT d.owner_id AS who, COUNT(*) AS open'
-			. " FROM {$deals} d"
-			. " WHERE d.deleted_at IS NULL AND d.status = 'open'" . $this->in_currency( 'd.currency', $in, $live )
-			. ' GROUP BY d.owner_id',
-			$live
+		$open = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				"SELECT d.owner_id AS who, COUNT(*) AS open FROM %i d WHERE d.deleted_at IS NULL AND d.status = 'open' AND ( %s = '' OR d.currency = %s OR ( %d = 1 AND COALESCE(d.currency, '') = '' ) )"
+				. ' GROUP BY d.owner_id',
+				$deals,
+				$want,
+				$want,
+				$home
+			),
+			ARRAY_A
 		);
 		$open = array_column( $open, 'open', 'who' );
 
@@ -1176,34 +1138,30 @@ final class Library {
 	 * @return array<string, mixed>
 	 */
 	private function lost_reasons( array $in ): array {
-		$args   = array();
-		$where  = "d.deleted_at IS NULL AND d.status IN ('lost','abandoned')";
-		$where .= $this->between( 'd.closed_on', $in['range'], $args );
-		$deals  = $this->table( 'deals' );
-		$money  = array();
-		$here   = $this->currency_is( 'd.currency', $in, $money );
-		$here   = '' === $here ? '1=1' : $here;
-
-		$rows = $this->ask(
-			'SELECT COALESCE(NULLIF(d.lost_reason, \'\'),'
-			. " CASE WHEN d.status = 'abandoned' THEN %s ELSE %s END) AS name,"
-			. ' COALESCE(NULLIF(d.competitor, \'\'), \'\') AS competitor,'
-			. " COUNT(*) AS deals, COALESCE(SUM(CASE WHEN {$here} THEN d.value ELSE 0 END), 0) AS value"
-			. " FROM {$deals} d WHERE {$where}"
-			// By position: "name" here is the deal's own name to MySQL, not
-			// the reason, so two deals lost for one reason were two rows.
-			. ' GROUP BY 1, 2'
-			. ' ORDER BY value DESC LIMIT ' . self::ROWS,
-			// The two labels first: they are the placeholders the SELECT uses,
-			// and prepare() fills them in the order they appear.
-			array_merge(
-				array(
-					__( 'Went quiet', 'cliezoo' ),
-					__( 'No reason given', 'cliezoo' ),
-				),
-				$money,
-				$args
-			)
+		global $wpdb;
+		list( $ranged, $from, $to ) = $this->days( $in['range'] );
+		list( $want, $home )        = $this->money( $in );
+		// Grouped by position: "name" here is the deal's own name to MySQL, not
+		// the reason, so two deals lost for one reason were two rows.
+		$rows = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				"SELECT COALESCE(NULLIF(d.lost_reason, ''), CASE WHEN d.status = 'abandoned' THEN %s ELSE %s END) AS name,"
+				. " COALESCE(NULLIF(d.competitor, ''), '') AS competitor, COUNT(*) AS deals,"
+				. " COALESCE(SUM(CASE WHEN ( %s = '' OR d.currency = %s OR ( %d = 1 AND COALESCE(d.currency, '') = '' ) ) THEN d.value ELSE 0 END), 0) AS value"
+				. " FROM %i d WHERE d.deleted_at IS NULL AND d.status IN ('lost','abandoned') AND ( %d = 0 OR d.closed_on BETWEEN %s AND %s )"
+				. ' GROUP BY 1, 2 ORDER BY value DESC LIMIT %d',
+				__( 'Went quiet', 'cliezoo' ),
+				__( 'No reason given', 'cliezoo' ),
+				$want,
+				$want,
+				$home,
+				$this->table( 'deals' ),
+				$ranged,
+				$from,
+				$to,
+				self::ROWS
+			),
+			ARRAY_A
 		);
 
 		$out = array();
@@ -1226,18 +1184,25 @@ final class Library {
 	 * @return array<string, mixed>
 	 */
 	private function invoiced_vs_collected( array $in ): array {
-		$args   = array();
-		$where  = "finalized_at IS NOT NULL AND deleted_at IS NULL AND status NOT IN ('void','uncollectible')";
-		$where .= $this->between( 'issue_date', $in['range'], $args );
-		$where .= $this->in_currency( 'currency', $in, $args );
-		$table  = $this->table( 'invoices' );
-
-		$rows = $this->ask(
-			"SELECT CONCAT(YEAR(issue_date), '-', LPAD(MONTH(issue_date), 2, '0')) AS month,"
-			. ' COALESCE(SUM(total),0) AS invoiced, COALESCE(SUM(paid_total),0) AS collected,'
-			. ' COALESCE(SUM(due_total),0) AS outstanding'
-			. " FROM {$table} WHERE {$where} AND issue_date IS NOT NULL GROUP BY month ORDER BY month DESC LIMIT " . self::ROWS,
-			$args
+		global $wpdb;
+		list( $ranged, $from, $to ) = $this->days( $in['range'] );
+		list( $want, $home )        = $this->money( $in );
+		$rows                       = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				"SELECT DATE_FORMAT(issue_date, '%%Y-%%m') AS month,"
+				. ' COALESCE(SUM(total),0) AS invoiced, COALESCE(SUM(paid_total),0) AS collected, COALESCE(SUM(due_total),0) AS outstanding'
+				. " FROM %i WHERE finalized_at IS NOT NULL AND deleted_at IS NULL AND status NOT IN ('void','uncollectible') AND ( %d = 0 OR issue_date BETWEEN %s AND %s ) AND ( %s = '' OR currency = %s OR ( %d = 1 AND COALESCE(currency, '') = '' ) )"
+				. ' AND issue_date IS NOT NULL GROUP BY month ORDER BY month DESC LIMIT %d',
+				$this->table( 'invoices' ),
+				$ranged,
+				$from,
+				$to,
+				$want,
+				$want,
+				$home,
+				self::ROWS
+			),
+			ARRAY_A
 		);
 		return $this->answer( $rows, array( 'invoiced', 'collected', 'outstanding' ) );
 	}
@@ -1249,21 +1214,32 @@ final class Library {
 	 * @return array<string, mixed>
 	 */
 	private function revenue_per_client( array $in ): array {
-		$args   = array();
-		$where  = "i.finalized_at IS NOT NULL AND i.deleted_at IS NULL AND i.status NOT IN ('void','uncollectible')";
-		$where .= $this->between( 'i.issue_date', $in['range'], $args );
-		$where .= $this->in_currency( 'i.currency', $in, $args );
-		$rows   = $this->ask(
-			// The client's own uid travels with the row, so a row can be
-			// opened as the invoices behind it. Without it a report is a
-			// dead end: the number is right and there is nowhere to go and
-			// see what it is made of.
-			'SELECT COALESCE(c.name, %s) AS client, c.uid AS drill, COALESCE(SUM(i.total),0) AS invoiced,'
-			. ' COALESCE(SUM(i.paid_total),0) AS collected, COUNT(*) AS invoices'
-			. ' FROM ' . $this->table( 'invoices' ) . ' i'
-			. ' LEFT JOIN ' . $this->table( 'clients' ) . ' c ON c.id = i.client_id'
-			. " WHERE {$where} GROUP BY i.client_id, c.name, c.uid ORDER BY invoiced DESC LIMIT " . self::ROWS,
-			array_merge( array( __( 'Nobody named', 'cliezoo' ) ), $args )
+		global $wpdb;
+		list( $ranged, $from, $to ) = $this->days( $in['range'] );
+		list( $want, $home )        = $this->money( $in );
+		// The client's own uid travels with the row, so a row can be
+		// opened as the invoices behind it. Without it a report is a
+		// dead end: the number is right and there is nowhere to go and
+		// see what it is made of.
+		$rows = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				'SELECT COALESCE(c.name, %s) AS client, c.uid AS drill, COALESCE(SUM(i.total),0) AS invoiced,'
+				. ' COALESCE(SUM(i.paid_total),0) AS collected, COUNT(*) AS invoices'
+				. ' FROM %i i LEFT JOIN %i c ON c.id = i.client_id'
+				. " WHERE i.finalized_at IS NOT NULL AND i.deleted_at IS NULL AND i.status NOT IN ('void','uncollectible') AND ( %d = 0 OR i.issue_date BETWEEN %s AND %s ) AND ( %s = '' OR i.currency = %s OR ( %d = 1 AND COALESCE(i.currency, '') = '' ) )"
+				. ' GROUP BY i.client_id, c.name, c.uid ORDER BY invoiced DESC LIMIT %d',
+				__( 'Nobody named', 'cliezoo' ),
+				$this->table( 'invoices' ),
+				$this->table( 'clients' ),
+				$ranged,
+				$from,
+				$to,
+				$want,
+				$want,
+				$home,
+				self::ROWS
+			),
+			ARRAY_A
 		);
 		return $this->answer( $rows, array( 'invoiced', 'collected', 'invoices' ) );
 	}
@@ -1286,49 +1262,79 @@ final class Library {
 		if ( 'service' === $by && ! $sold ) {
 			$by = 'project';
 		}
-		$args  = array();
-		$where = "i.finalized_at IS NOT NULL AND i.deleted_at IS NULL AND i.status NOT IN ('void','uncollectible')";
+		global $wpdb;
+		list( $ranged, $from, $to ) = $this->days( $in['range'] );
+		list( $want, $home )        = $this->money( $in );
+		$invoices                   = $this->table( 'invoices' );
 
+		// Grouped by position: an invoice has a "name" of its own, and grouped by
+		// that a month was a row for each invoice in it.
 		if ( 'month' === $by ) {
-			$where .= $this->between( 'i.issue_date', $in['range'], $args );
-			$where .= $this->in_currency( 'i.currency', $in, $args );
-			$rows   = $this->ask(
-				"SELECT CONCAT(YEAR(i.issue_date), '-', LPAD(MONTH(i.issue_date), 2, '0')) AS name,"
-				. ' COALESCE(SUM(i.total),0) AS invoiced, COUNT(*) AS items'
-				. ' FROM ' . $this->table( 'invoices' ) . ' i'
-				. " WHERE {$where} AND i.issue_date IS NOT NULL GROUP BY name ORDER BY name DESC LIMIT " . self::ROWS,
-				$args
+			$rows = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+				$wpdb->prepare(
+					"SELECT DATE_FORMAT(i.issue_date, '%%Y-%%m') AS name,"
+					. ' COALESCE(SUM(i.total),0) AS invoiced, COUNT(*) AS items FROM %i i'
+					. " WHERE i.finalized_at IS NOT NULL AND i.deleted_at IS NULL AND i.status NOT IN ('void','uncollectible') AND ( %d = 0 OR i.issue_date BETWEEN %s AND %s ) AND ( %s = '' OR i.currency = %s OR ( %d = 1 AND COALESCE(i.currency, '') = '' ) )"
+					. ' AND i.issue_date IS NOT NULL GROUP BY 1 ORDER BY name DESC LIMIT %d',
+					$invoices,
+					$ranged,
+					$from,
+					$to,
+					$want,
+					$want,
+					$home,
+					self::ROWS
+				),
+				ARRAY_A
 			);
 			return $this->answer( $rows, array( 'invoiced', 'items' ) );
 		}
 
 		if ( str_starts_with( $by, 'custom.' ) && isset( $this->client_fields()[ $by ] ) ) {
 			$definition = $this->plugin->get( CustomFields::class )->definitions( 'clients' )[ substr( $by, 7 ) ];
-			$args       = array( __( 'Not said', 'cliezoo' ), (int) $definition['id'] );
-			$where     .= $this->between( 'i.issue_date', $in['range'], $args );
-			$where     .= $this->in_currency( 'i.currency', $in, $args );
-			$rows       = $this->ask(
-				'SELECT COALESCE(NULLIF(v.value_text, \'\'), v.value_number, v.value_date, %s) AS name,'
-				. ' COALESCE(SUM(i.total),0) AS invoiced, COUNT(*) AS items'
-				. ' FROM ' . $this->table( 'invoices' ) . ' i'
-				. ' LEFT JOIN ' . $this->table( 'custom_field_values' ) . " v ON v.object_type = 'clients' AND v.object_id = i.client_id AND v.field_id = %d"
-				. " WHERE {$where} GROUP BY name ORDER BY invoiced DESC LIMIT " . self::ROWS,
-				$args
+			$rows       = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+				$wpdb->prepare(
+					"SELECT COALESCE(NULLIF(v.value_text, ''), v.value_number, v.value_date, %s) AS name,"
+					. ' COALESCE(SUM(i.total),0) AS invoiced, COUNT(*) AS items FROM %i i'
+					. " LEFT JOIN %i v ON v.object_type = 'clients' AND v.object_id = i.client_id AND v.field_id = %d"
+					. " WHERE i.finalized_at IS NOT NULL AND i.deleted_at IS NULL AND i.status NOT IN ('void','uncollectible') AND ( %d = 0 OR i.issue_date BETWEEN %s AND %s ) AND ( %s = '' OR i.currency = %s OR ( %d = 1 AND COALESCE(i.currency, '') = '' ) )"
+					. ' GROUP BY 1 ORDER BY invoiced DESC LIMIT %d',
+					__( 'Not said', 'cliezoo' ),
+					$invoices,
+					$this->table( 'custom_field_values' ),
+					(int) $definition['id'],
+					$ranged,
+					$from,
+					$to,
+					$want,
+					$want,
+					$home,
+					self::ROWS
+				),
+				ARRAY_A
 			);
 			return $this->answer( $rows, array( 'invoiced', 'items' ) );
 		}
 
 		if ( 'project' === $by ) {
-			$args   = array( __( 'No project', 'cliezoo' ) );
-			$where .= $this->between( 'i.issue_date', $in['range'], $args );
-			$where .= $this->in_currency( 'i.currency', $in, $args );
-			$rows   = $this->ask(
-				'SELECT COALESCE(p.name, %s) AS name, p.uid AS drill,'
-				. ' COALESCE(SUM(i.total),0) AS invoiced, COUNT(*) AS items'
-				. ' FROM ' . $this->table( 'invoices' ) . ' i'
-				. ' LEFT JOIN ' . $this->table( 'projects' ) . ' p ON p.id = i.project_id'
-				. " WHERE {$where} GROUP BY i.project_id, p.name, p.uid ORDER BY invoiced DESC LIMIT " . self::ROWS,
-				$args
+			$rows = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+				$wpdb->prepare(
+					'SELECT COALESCE(p.name, %s) AS name, p.uid AS drill, COALESCE(SUM(i.total),0) AS invoiced, COUNT(*) AS items'
+					. ' FROM %i i LEFT JOIN %i p ON p.id = i.project_id'
+					. " WHERE i.finalized_at IS NOT NULL AND i.deleted_at IS NULL AND i.status NOT IN ('void','uncollectible') AND ( %d = 0 OR i.issue_date BETWEEN %s AND %s ) AND ( %s = '' OR i.currency = %s OR ( %d = 1 AND COALESCE(i.currency, '') = '' ) )"
+					. ' GROUP BY i.project_id, p.name, p.uid ORDER BY invoiced DESC LIMIT %d',
+					__( 'No project', 'cliezoo' ),
+					$invoices,
+					$this->table( 'projects' ),
+					$ranged,
+					$from,
+					$to,
+					$want,
+					$want,
+					$home,
+					self::ROWS
+				),
+				ARRAY_A
 			);
 			return $this->answer( $rows, array( 'invoiced', 'items' ) );
 		}
@@ -1337,17 +1343,25 @@ final class Library {
 		// so the sum is of lines rather than of invoices. A line typed out
 		// by hand belongs to no catalogue item, and saying so is better
 		// than quietly leaving that money out of the report.
-		$args   = array( __( 'Typed by hand', 'cliezoo' ) );
-		$where .= $this->between( 'i.issue_date', $in['range'], $args );
-		$where .= $this->in_currency( 'i.currency', $in, $args );
-		$rows   = $this->ask(
-			'SELECT COALESCE(pr.name, %s) AS name, pr.uid AS drill,'
-			. ' COALESCE(SUM(l.amount),0) AS invoiced, COUNT(*) AS items'
-			. ' FROM ' . $this->table( 'invoice_lines' ) . ' l'
-			. ' INNER JOIN ' . $this->table( 'invoices' ) . ' i ON i.id = l.invoice_id'
-			. ' LEFT JOIN ' . $this->table( 'products' ) . ' pr ON pr.id = l.product_id'
-			. " WHERE {$where} AND l.deleted_at IS NULL GROUP BY l.product_id, pr.name, pr.uid ORDER BY invoiced DESC LIMIT " . self::ROWS,
-			$args
+		$rows = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				'SELECT COALESCE(pr.name, %s) AS name, pr.uid AS drill, COALESCE(SUM(l.amount),0) AS invoiced, COUNT(*) AS items'
+				. ' FROM %i l INNER JOIN %i i ON i.id = l.invoice_id LEFT JOIN %i pr ON pr.id = l.product_id'
+				. " WHERE i.finalized_at IS NOT NULL AND i.deleted_at IS NULL AND i.status NOT IN ('void','uncollectible') AND ( %d = 0 OR i.issue_date BETWEEN %s AND %s ) AND ( %s = '' OR i.currency = %s OR ( %d = 1 AND COALESCE(i.currency, '') = '' ) )"
+				. ' AND l.deleted_at IS NULL GROUP BY l.product_id, pr.name, pr.uid ORDER BY invoiced DESC LIMIT %d',
+				__( 'Typed by hand', 'cliezoo' ),
+				$this->table( 'invoice_lines' ),
+				$invoices,
+				$this->table( 'products' ),
+				$ranged,
+				$from,
+				$to,
+				$want,
+				$want,
+				$home,
+				self::ROWS
+			),
+			ARRAY_A
 		);
 		return $this->answer( $rows, array( 'invoiced', 'items' ) );
 	}
@@ -1361,7 +1375,9 @@ final class Library {
 	 * @return array<string, mixed>
 	 */
 	private function ar_aging( array $in ): array {
-		$table = $this->table( 'invoices' );
+		global $wpdb;
+		$table               = $this->table( 'invoices' );
+		list( $want, $home ) = $this->money( $in );
 		// The studio's today: by the UTC one, days late were a day off
 		// around midnight (E-0050).
 		$today = current_time( 'Y-m-d' );
@@ -1376,14 +1392,20 @@ final class Library {
 		$rows = array();
 		foreach ( $bands as $band ) {
 			list( $label, $from, $to ) = $band;
-			$args                      = array( $today, $from, $to );
-			$found                     = $this->ask(
-				"SELECT COALESCE(SUM(due_total),0) AS amount, COUNT(*) AS invoices FROM {$table}"
-				. ' WHERE deleted_at IS NULL AND due_total > 0 AND finalized_at IS NOT NULL'
-				. " AND status NOT IN ('void','uncollectible')"
-				. ' AND DATEDIFF(%s, COALESCE(due_date, issue_date)) BETWEEN %d AND %d'
-				. $this->in_currency( 'currency', $in, $args ),
-				$args
+			$found                     = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+				$wpdb->prepare(
+					'SELECT COALESCE(SUM(due_total),0) AS amount, COUNT(*) AS invoices FROM %i'
+					. " WHERE deleted_at IS NULL AND due_total > 0 AND finalized_at IS NOT NULL AND status NOT IN ('void','uncollectible')"
+					. " AND DATEDIFF(%s, COALESCE(due_date, issue_date)) BETWEEN %d AND %d AND ( %s = '' OR currency = %s OR ( %d = 1 AND COALESCE(currency, '') = '' ) )",
+					$table,
+					$today,
+					$from,
+					$to,
+					$want,
+					$want,
+					$home
+				),
+				ARRAY_A
 			);
 			$rows[]                    = array(
 				'band'     => $label,
@@ -1403,18 +1425,26 @@ final class Library {
 	 * @return array<string, mixed>
 	 */
 	private function outstanding( array $in ): array {
-		$args = array( __( 'Nobody named', 'cliezoo' ), current_time( 'Y-m-d' ) );
-		$rows = $this->ask(
-			'SELECT i.number, i.uid AS drill, COALESCE(c.name, %s) AS client, i.due_date,'
-			. ' GREATEST(0, DATEDIFF(%s, COALESCE(i.due_date, i.issue_date))) AS days,'
-			. ' i.due_total AS amount'
-			. ' FROM ' . $this->table( 'invoices' ) . ' i'
-			. ' LEFT JOIN ' . $this->table( 'clients' ) . ' c ON c.id = i.client_id'
-			. ' WHERE i.deleted_at IS NULL AND i.due_total > 0 AND i.finalized_at IS NOT NULL'
-			. " AND i.status NOT IN ('void','uncollectible')"
-			. $this->in_currency( 'i.currency', $in, $args )
-			. ' ORDER BY days DESC, amount DESC LIMIT ' . self::ROWS,
-			$args
+		global $wpdb;
+		list( $want, $home ) = $this->money( $in );
+		$rows                = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				'SELECT i.number, i.uid AS drill, COALESCE(c.name, %s) AS client, i.due_date,'
+				. ' GREATEST(0, DATEDIFF(%s, COALESCE(i.due_date, i.issue_date))) AS days, i.due_total AS amount'
+				. ' FROM %i i LEFT JOIN %i c ON c.id = i.client_id'
+				. " WHERE i.deleted_at IS NULL AND i.due_total > 0 AND i.finalized_at IS NOT NULL AND i.status NOT IN ('void','uncollectible')"
+				. " AND ( %s = '' OR i.currency = %s OR ( %d = 1 AND COALESCE(i.currency, '') = '' ) )"
+				. ' ORDER BY days DESC, amount DESC LIMIT %d',
+				__( 'Nobody named', 'cliezoo' ),
+				current_time( 'Y-m-d' ),
+				$this->table( 'invoices' ),
+				$this->table( 'clients' ),
+				$want,
+				$want,
+				$home,
+				self::ROWS
+			),
+			ARRAY_A
 		);
 		return $this->answer( $rows, array( 'amount' ) );
 	}
@@ -1426,19 +1456,29 @@ final class Library {
 	 * @return array<string, mixed>
 	 */
 	private function payments_by_method( array $in ): array {
-		$args = array();
+		global $wpdb;
+		list( $ranged, $from, $to ) = $this->days( $in['range'] );
+		list( $want, $home )        = $this->money( $in );
 		// A credit note put against an invoice is kept as a payment so the
 		// invoice says how it was settled, but no money arrived: the money
 		// was counted once already, as the payment that paid too much.
-		$where  = 'deleted_at IS NULL AND credit_note_id IS NULL';
-		$where .= $this->between( 'paid_on', $in['range'], $args );
-		$where .= $this->in_currency( 'currency', $in, $args );
-		$rows   = $this->ask(
-			'SELECT method, COALESCE(SUM(amount),0) AS amount, COALESCE(SUM(gateway_fee),0) AS fee,'
-			. ' COALESCE(SUM(net),0) AS net, COUNT(*) AS payments'
-			. ' FROM ' . $this->table( 'payments' )
-			. " WHERE {$where} GROUP BY method ORDER BY amount DESC LIMIT " . self::ROWS,
-			$args
+		$rows = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				'SELECT method, COALESCE(SUM(amount),0) AS amount, COALESCE(SUM(gateway_fee),0) AS fee,'
+				. ' COALESCE(SUM(net),0) AS net, COUNT(*) AS payments'
+				. ' FROM %i WHERE deleted_at IS NULL AND credit_note_id IS NULL AND ( %d = 0 OR paid_on BETWEEN %s AND %s )'
+				. " AND ( %s = '' OR currency = %s OR ( %d = 1 AND COALESCE(currency, '') = '' ) )"
+				. ' GROUP BY method ORDER BY amount DESC LIMIT %d',
+				$this->table( 'payments' ),
+				$ranged,
+				$from,
+				$to,
+				$want,
+				$want,
+				$home,
+				self::ROWS
+			),
+			ARRAY_A
 		);
 		return $this->named(
 			$this->answer( $rows, array( 'amount', 'fee', 'net', 'payments' ) ),
@@ -1461,16 +1501,25 @@ final class Library {
 	 * @return array<string, mixed>
 	 */
 	private function credit_notes( array $in ): array {
-		$args   = array();
-		$where  = 'deleted_at IS NULL';
-		$where .= $this->between( 'issued_on', $in['range'], $args );
-		$where .= $this->in_currency( 'currency', $in, $args );
-		$rows   = $this->ask(
-			'SELECT status, COALESCE(SUM(amount),0) AS amount, COALESCE(SUM(remaining),0) AS remaining,'
-			. ' COUNT(*) AS notes'
-			. ' FROM ' . $this->table( 'credit_notes' )
-			. " WHERE {$where} GROUP BY status ORDER BY amount DESC LIMIT " . self::ROWS,
-			$args
+		global $wpdb;
+		list( $ranged, $from, $to ) = $this->days( $in['range'] );
+		list( $want, $home )        = $this->money( $in );
+		$rows                       = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				'SELECT status, COALESCE(SUM(amount),0) AS amount, COALESCE(SUM(remaining),0) AS remaining, COUNT(*) AS notes'
+				. ' FROM %i WHERE deleted_at IS NULL AND ( %d = 0 OR issued_on BETWEEN %s AND %s )'
+				. " AND ( %s = '' OR currency = %s OR ( %d = 1 AND COALESCE(currency, '') = '' ) )"
+				. ' GROUP BY status ORDER BY amount DESC LIMIT %d',
+				$this->table( 'credit_notes' ),
+				$ranged,
+				$from,
+				$to,
+				$want,
+				$want,
+				$home,
+				self::ROWS
+			),
+			ARRAY_A
 		);
 		return $this->named(
 			$this->answer( $rows, array( 'amount', 'remaining', 'notes' ) ),
@@ -1491,17 +1540,25 @@ final class Library {
 	 * @return array<string, mixed>
 	 */
 	private function tax_collected( array $in ): array {
-		$args   = array();
-		$where  = "finalized_at IS NOT NULL AND deleted_at IS NULL AND status NOT IN ('void','uncollectible')";
-		$where .= $this->between( 'issue_date', $in['range'], $args );
-		$where .= $this->in_currency( 'currency', $in, $args );
-		$rows   = $this->ask(
-			"SELECT CONCAT(YEAR(issue_date), '-', LPAD(MONTH(issue_date), 2, '0')) AS month,"
-			. ' COALESCE(SUM(total - tax_total),0) AS net, COALESCE(SUM(tax_total),0) AS tax,'
-			. ' COALESCE(SUM(total),0) AS total'
-			. ' FROM ' . $this->table( 'invoices' )
-			. " WHERE {$where} AND issue_date IS NOT NULL GROUP BY month ORDER BY month DESC LIMIT " . self::ROWS,
-			$args
+		global $wpdb;
+		list( $ranged, $from, $to ) = $this->days( $in['range'] );
+		list( $want, $home )        = $this->money( $in );
+		$rows                       = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				"SELECT DATE_FORMAT(issue_date, '%%Y-%%m') AS month,"
+				. ' COALESCE(SUM(total - tax_total),0) AS net, COALESCE(SUM(tax_total),0) AS tax, COALESCE(SUM(total),0) AS total'
+				. " FROM %i WHERE finalized_at IS NOT NULL AND deleted_at IS NULL AND status NOT IN ('void','uncollectible') AND ( %d = 0 OR issue_date BETWEEN %s AND %s ) AND ( %s = '' OR currency = %s OR ( %d = 1 AND COALESCE(currency, '') = '' ) )"
+				. ' AND issue_date IS NOT NULL GROUP BY month ORDER BY month DESC LIMIT %d',
+				$this->table( 'invoices' ),
+				$ranged,
+				$from,
+				$to,
+				$want,
+				$want,
+				$home,
+				self::ROWS
+			),
+			ARRAY_A
 		);
 
 		// A tax included in the price is inside the total rather than added
@@ -1509,12 +1566,24 @@ final class Library {
 		// with VAT included read no VAT collected at all. What it came to is
 		// in the snapshot the invoice was finalised with.
 		$inside = array();
-		foreach ( $this->ask(
-			"SELECT CONCAT(YEAR(issue_date), '-', LPAD(MONTH(issue_date), 2, '0')) AS month, snapshot"
-			. ' FROM ' . $this->table( 'invoices' )
-			. " WHERE {$where} AND issue_date IS NOT NULL AND snapshot LIKE %s LIMIT " . self::ROWS,
-			array_merge( $args, array( '%"inclusive":true%' ) )
-		) as $one ) {
+		$taxed  = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				"SELECT DATE_FORMAT(issue_date, '%%Y-%%m') AS month, snapshot"
+				. " FROM %i WHERE finalized_at IS NOT NULL AND deleted_at IS NULL AND status NOT IN ('void','uncollectible') AND ( %d = 0 OR issue_date BETWEEN %s AND %s ) AND ( %s = '' OR currency = %s OR ( %d = 1 AND COALESCE(currency, '') = '' ) )"
+				. ' AND issue_date IS NOT NULL AND snapshot LIKE %s LIMIT %d',
+				$this->table( 'invoices' ),
+				$ranged,
+				$from,
+				$to,
+				$want,
+				$want,
+				$home,
+				'%"inclusive":true%',
+				self::ROWS
+			),
+			ARRAY_A
+		);
+		foreach ( $taxed as $one ) {
 			$snapshot = json_decode( (string) ( $one['snapshot'] ?? '' ), true );
 			foreach ( (array) ( is_array( $snapshot ) ? ( $snapshot['taxes'] ?? array() ) : array() ) as $tax ) {
 				if ( is_array( $tax ) && ! empty( $tax['inclusive'] ) ) {
@@ -1548,20 +1617,34 @@ final class Library {
 		);
 		list( $column, $entity, $field ) = $joins[ $by ] ?? $joins['project'];
 
+		global $wpdb;
+		list( $ranged, $from, $to ) = $this->days( $in['range'] );
+		list( $want, $home )        = $this->money( $in );
 		// Every hour counts, whatever it was billed in; only the money is
 		// added up in the one currency.
-		$args   = array( __( 'Not said', 'cliezoo' ) );
-		$here   = $this->currency_is( 't.currency', $in, $args );
-		$here   = '' === $here ? '1=1' : $here;
-		$where  = 't.deleted_at IS NULL';
-		$where .= $this->between( 't.spent_on', $in['range'], $args );
-		$rows   = $this->ask(
-			"SELECT COALESCE(j.{$field}, %s) AS name, COALESCE(SUM(t.minutes),0) AS minutes,"
-			. " COALESCE(SUM(CASE WHEN {$here} THEN t.amount ELSE 0 END),0) AS amount"
-			. ' FROM ' . $this->table( 'time_entries' ) . ' t'
-			. ' LEFT JOIN ' . $this->table( $entity ) . " j ON j.id = t.{$column}"
-			. " WHERE {$where} GROUP BY t.{$column}, j.{$field} ORDER BY minutes DESC LIMIT " . self::ROWS,
-			$args
+		$rows = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				'SELECT COALESCE(j.%i, %s) AS name, COALESCE(SUM(t.minutes),0) AS minutes,'
+				. " COALESCE(SUM(CASE WHEN ( %s = '' OR t.currency = %s OR ( %d = 1 AND COALESCE(t.currency, '') = '' ) ) THEN t.amount ELSE 0 END),0) AS amount"
+				. ' FROM %i t LEFT JOIN %i j ON j.id = t.%i'
+				. ' WHERE t.deleted_at IS NULL AND ( %d = 0 OR t.spent_on BETWEEN %s AND %s )'
+				. ' GROUP BY t.%i, j.%i ORDER BY minutes DESC LIMIT %d',
+				$field,
+				__( 'Not said', 'cliezoo' ),
+				$want,
+				$want,
+				$home,
+				$this->table( 'time_entries' ),
+				$this->table( $entity ),
+				$column,
+				$ranged,
+				$from,
+				$to,
+				$column,
+				$field,
+				self::ROWS
+			),
+			ARRAY_A
 		);
 		return $this->answer( $rows, array( 'minutes', 'amount' ) );
 	}
@@ -1573,17 +1656,25 @@ final class Library {
 	 * @return array<string, mixed>
 	 */
 	private function billable( array $in ): array {
-		$args   = array( __( 'Nobody named', 'cliezoo' ) );
-		$where  = 't.deleted_at IS NULL';
-		$where .= $this->between( 't.spent_on', $in['range'], $args );
-		$found  = $this->ask(
-			'SELECT COALESCE(m.name, %s) AS name,'
-			. ' COALESCE(SUM(CASE WHEN t.billable = 1 THEN t.minutes ELSE 0 END),0) AS billable,'
-			. ' COALESCE(SUM(CASE WHEN t.billable = 1 THEN 0 ELSE t.minutes END),0) AS other'
-			. ' FROM ' . $this->table( 'time_entries' ) . ' t'
-			. ' LEFT JOIN ' . $this->table( 'members' ) . ' m ON m.id = t.member_id'
-			. " WHERE {$where} GROUP BY t.member_id, m.name ORDER BY billable DESC LIMIT " . self::ROWS,
-			$args
+		global $wpdb;
+		list( $ranged, $from, $to ) = $this->days( $in['range'] );
+		$found                      = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				'SELECT COALESCE(m.name, %s) AS name,'
+				. ' COALESCE(SUM(CASE WHEN t.billable = 1 THEN t.minutes ELSE 0 END),0) AS billable,'
+				. ' COALESCE(SUM(CASE WHEN t.billable = 1 THEN 0 ELSE t.minutes END),0) AS other'
+				. ' FROM %i t LEFT JOIN %i m ON m.id = t.member_id'
+				. ' WHERE t.deleted_at IS NULL AND ( %d = 0 OR t.spent_on BETWEEN %s AND %s )'
+				. ' GROUP BY t.member_id, m.name ORDER BY billable DESC LIMIT %d',
+				__( 'Nobody named', 'cliezoo' ),
+				$this->table( 'time_entries' ),
+				$this->table( 'members' ),
+				$ranged,
+				$from,
+				$to,
+				self::ROWS
+			),
+			ARRAY_A
 		);
 
 		$rows = array();
@@ -1608,20 +1699,27 @@ final class Library {
 	 * @return array<string, mixed>
 	 */
 	private function unbilled( array $in ): array {
+		$want = $this->money( $in );
 		// Time paid for another way — prepaid by a retainer — is not
 		// waiting to be billed, and is not counted as if it were.
-		$args = array( __( 'Nobody named', 'cliezoo' ) );
-		$rows = $this->ask(
-			'SELECT COALESCE(c.name, %s) AS client, COALESCE(SUM(t.minutes),0) AS minutes,'
-			. ' COALESCE(SUM(t.amount),0) AS amount'
-			. ' FROM ' . $this->table( 'time_entries' ) . ' t'
-			. ' LEFT JOIN ' . $this->table( 'clients' ) . ' c ON c.id = t.client_id'
-			. ' WHERE t.deleted_at IS NULL AND t.billable = 1 AND t.invoice_line_id IS NULL'
-			. self::paid_otherwise( 't', 'time_entries' )
-			. $this->in_currency( 't.currency', $in, $args )
-			. ' GROUP BY t.client_id, c.name ORDER BY amount DESC LIMIT ' . self::ROWS,
-			$args
-		);
+		$query        = new ListQuery();
+		$query->state = 'all';
+		$query->where( 't.billable = 1 AND t.invoice_line_id IS NULL' . self::paid_otherwise( 't', 'time_entries' ) );
+		$query->where( "( %s = '' OR t.currency = %s OR ( %d = 1 AND COALESCE(t.currency, '') = '' ) )", array( $want[0], $want[0], $want[1] ) );
+		$entries = $this->plugin->service( 'time_entries' )->repository();
+		$amounts = $entries->rollup( $query, null, 'client_id', 'amount' );
+		$minutes = $entries->rollup( $query, null, 'client_id', 'minutes' );
+		uasort( $amounts, static fn( array $a, array $b ): int => $b['sum'] <=> $a['sum'] );
+		$amounts = array_slice( $amounts, 0, self::ROWS, true );
+		$names   = $this->plugin->service( 'clients' )->repository()->refs( array_map( 'intval', array_keys( $amounts ) ) );
+		$rows    = array();
+		foreach ( $amounts as $client => $amount ) {
+			$rows[] = array(
+				'client'  => $names[ (int) $client ]['label'] ?? __( 'Nobody named', 'cliezoo' ),
+				'minutes' => $minutes[ $client ]['sum'] ?? 0,
+				'amount'  => $amount['sum'],
+			);
+		}
 		return $this->answer( $rows, array( 'minutes', 'amount' ) );
 	}
 
@@ -1656,21 +1754,30 @@ final class Library {
 	 * @return array<string, mixed>
 	 */
 	private function throughput( array $in ): array {
-		$args  = array( __( 'Nobody', 'cliezoo' ) );
-		$where = "t.deleted_at IS NULL AND (a.role = 'assignee' OR a.role IS NULL)";
+		global $wpdb;
 		// Finished in the stretch of days by when it was finished, and late
 		// as of today: by when a task was last touched, one renamed today
 		// counted as finished today, and one late and untouched not at all.
-		$finished = $this->between( 't.completed_at', $in['range'], $args );
-		$rows     = $this->ask(
-			'SELECT COALESCE(m.name, %s) AS name,'
-			. " COALESCE(SUM(CASE WHEN t.completed_at IS NOT NULL{$finished} THEN 1 ELSE 0 END),0) AS done,"
-			. ' COALESCE(SUM(CASE WHEN t.completed_at IS NULL AND t.due_date IS NOT NULL AND t.due_date < %s THEN 1 ELSE 0 END),0) AS overdue'
-			. ' FROM ' . $this->table( 'tasks' ) . ' t'
-			. ' LEFT JOIN ' . $this->table( 'task_assignees' ) . ' a ON a.task_id = t.id'
-			. ' LEFT JOIN ' . $this->table( 'members' ) . ' m ON m.id = a.member_id'
-			. " WHERE {$where} GROUP BY a.member_id, m.name ORDER BY done DESC LIMIT " . self::ROWS,
-			array_merge( $args, array( current_time( 'Y-m-d' ) ) )
+		list( $ranged, $from, $to ) = $this->days( $in['range'], true );
+		$rows                       = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				'SELECT COALESCE(m.name, %s) AS name,'
+				. ' COALESCE(SUM(CASE WHEN t.completed_at IS NOT NULL AND ( %d = 0 OR t.completed_at BETWEEN %s AND %s ) THEN 1 ELSE 0 END),0) AS done,'
+				. ' COALESCE(SUM(CASE WHEN t.completed_at IS NULL AND t.due_date IS NOT NULL AND t.due_date < %s THEN 1 ELSE 0 END),0) AS overdue'
+				. ' FROM %i t LEFT JOIN %i a ON a.task_id = t.id LEFT JOIN %i m ON m.id = a.member_id'
+				. " WHERE t.deleted_at IS NULL AND (a.role = 'assignee' OR a.role IS NULL)"
+				. ' GROUP BY a.member_id, m.name ORDER BY done DESC LIMIT %d',
+				__( 'Nobody', 'cliezoo' ),
+				$ranged,
+				$from,
+				$to,
+				current_time( 'Y-m-d' ),
+				$this->table( 'tasks' ),
+				$this->table( 'task_assignees' ),
+				$this->table( 'members' ),
+				self::ROWS
+			),
+			ARRAY_A
 		);
 		return $this->answer( $rows, array( 'done', 'overdue' ) );
 	}
@@ -1684,14 +1791,19 @@ final class Library {
 	 * @return array<string, mixed>
 	 */
 	private function project_health( array $in ): array {
+		global $wpdb;
 		unset( $in );
-		$found = $this->ask(
-			'SELECT p.name AS project, COALESCE(p.budget_hours,0) AS budget_hours,'
-			. ' COALESCE(SUM(t.minutes),0) AS spent'
-			. ' FROM ' . $this->table( 'projects' ) . ' p'
-			. ' LEFT JOIN ' . $this->table( 'time_entries' ) . ' t ON t.project_id = p.id AND t.deleted_at IS NULL'
-			. ' WHERE p.deleted_at IS NULL AND p.budget_hours > 0'
-			. ' GROUP BY p.id, p.name, p.budget_hours ORDER BY spent DESC LIMIT ' . self::ROWS
+		$found = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				'SELECT p.name AS project, COALESCE(p.budget_hours,0) AS budget_hours, COALESCE(SUM(t.minutes),0) AS spent'
+				. ' FROM %i p LEFT JOIN %i t ON t.project_id = p.id AND t.deleted_at IS NULL'
+				. ' WHERE p.deleted_at IS NULL AND p.budget_hours > 0'
+				. ' GROUP BY p.id, p.name, p.budget_hours ORDER BY spent DESC LIMIT %d',
+				$this->table( 'projects' ),
+				$this->table( 'time_entries' ),
+				self::ROWS
+			),
+			ARRAY_A
 		);
 
 		$rows = array();

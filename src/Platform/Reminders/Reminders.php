@@ -1144,10 +1144,11 @@ final class Reminders {
 		if ( ! $this->plugin->entities()->has( $type ) ) {
 			return;
 		}
-		$entity = $this->plugin->entities()->get( $type );
-		$where  = $entity->soft_delete ? ' AND deleted_at IS NULL AND archived_at IS NULL' : '';
-		$ids    = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT id FROM %i WHERE id > %d{$where} ORDER BY id LIMIT 200", $entity->table(), (int) ( $args['after'] ?? 0 ) ) ) ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
-		foreach ( $this->plugin->service( $type )->repository()->find_many( $ids ) as $row ) {
+		$repository = $this->plugin->service( $type )->repository();
+		$query      = new ListQuery();
+		$query->where( 't.id > %d', array( (int) ( $args['after'] ?? 0 ) ) );
+		$ids = $repository->ids( $query, null );
+		foreach ( $repository->find_many( $ids ) as $row ) {
 			$this->plan( $type, $row );
 		}
 		if ( 200 === count( $ids ) ) {

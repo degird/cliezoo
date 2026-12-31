@@ -10,6 +10,7 @@ declare( strict_types=1 );
 namespace Cliezoo\Platform\Milestones;
 
 use Cliezoo\Core\Actions\ActionError;
+use Cliezoo\Core\Data\ListQuery;
 use Cliezoo\Core\Data\Repository;
 use Cliezoo\Core\Plugin;
 use Cliezoo\Platform\Boards\Tasks;
@@ -169,33 +170,30 @@ final class Milestones {
 	 * fetching its cards and asking the Policy about every card would be
 	 * twenty-five phases times three hundred cards times one permission
 	 * query each, to print two numbers per row. The same question asked as
-	 * a count, with the Policy's own SQL as the filter, is one query.
+	 * a count, with the Policy's own SQL as the filter, is two queries for
+	 * all of them.
 	 *
 	 * @param Actor           $actor Who is asking.
 	 * @param array<int, int> $ids   Milestone ids.
 	 * @return array<int, array{done: int, total: int, percent: int}>
 	 */
 	public function progress_of( Actor $actor, array $ids ): array {
-		global $wpdb;
 		$ids = array_values( array_unique( array_filter( array_map( 'intval', $ids ) ) ) );
 		if ( ! $ids ) {
 			return array();
 		}
-		$entity = $this->plugin->entities()->get( 'tasks' );
-		$table  = $entity->table();
-		$scope  = $this->plugin->policy()->scope( $actor, $entity );
-		$where  = 't.milestone_id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ') AND t.deleted_at IS NULL AND t.archived_at IS NULL AND t.parent_id IS NULL';
-		$args   = array_merge( array( $table ), $ids );
-		if ( null !== $scope ) {
-			$where .= ' AND ( ' . $scope[0] . ' )';
-			$args   = array_merge( $args, $scope[1] );
-		}
-		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT t.milestone_id AS phase, COUNT(*) AS total, SUM( t.completed_at IS NOT NULL ) AS done FROM %i t WHERE {$where} GROUP BY t.milestone_id", $args ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
-		$out  = array();
-		foreach ( $rows as $row ) {
-			$total                      = (int) $row['total'];
-			$done                       = (int) $row['done'];
-			$out[ (int) $row['phase'] ] = array(
+		$tasks = $this->plugin->service( 'tasks' )->repository();
+		$scope = $this->plugin->policy()->scope( $actor, $tasks->entity() );
+		$query = new ListQuery();
+		$query->where( 't.milestone_id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ') AND t.parent_id IS NULL', $ids );
+		$all = $tasks->rollup( $query, $scope, 'milestone_id' );
+		$query->where( 't.completed_at IS NOT NULL' );
+		$finished = $tasks->rollup( $query, $scope, 'milestone_id' );
+		$out      = array();
+		foreach ( $all as $phase => $found ) {
+			$total               = $found['count'];
+			$done                = $finished[ $phase ]['count'] ?? 0;
+			$out[ (int) $phase ] = array(
 				'done'    => $done,
 				'total'   => $total,
 				'percent' => $total > 0 ? (int) floor( ( $done / $total ) * 100 ) : 0,

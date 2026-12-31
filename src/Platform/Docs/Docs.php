@@ -11,6 +11,7 @@ declare( strict_types=1 );
 namespace Cliezoo\Platform\Docs;
 
 use Cliezoo\Core\Actions\ActionError;
+use Cliezoo\Core\Data\ListQuery;
 use Cliezoo\Core\Data\Serializer;
 use Cliezoo\Core\Plugin;
 use Cliezoo\Infrastructure\Storage\Downloads;
@@ -540,12 +541,7 @@ final class Docs {
 		global $wpdb;
 		$entity = $this->plugin->entities()->get( 'docs' );
 		$scope  = $this->plugin->policy()->scope( $actor, $entity );
-		$where  = 't.deleted_at IS NULL AND t.archived_at IS NULL';
-		$args   = array();
-		if ( null !== $scope ) {
-			$where .= ' AND (' . $scope[0] . ')';
-			$args   = $scope[1];
-		}
+
 		/**
 		 * More of a doc's columns the tree reads (Cliezoo Pro's knowledge base
 		 * reads whether each is published, and where).
@@ -553,8 +549,15 @@ final class Docs {
 		 * @param array $columns Column names on the docs table.
 		 */
 		$more = array_values( array_filter( array_map( 'strval', (array) apply_filters( 'cliezoo_docs_tree_columns', array() ) ), static fn( string $one ): bool => 1 === preg_match( '/^[a-z_]{1,40}$/', $one ) && isset( $entity->fields[ $one ] ) ) );
-		$also = str_repeat( ', t.%i', count( $more ) );
-		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT t.id, t.uid, t.number, t.title, t.description, t.icon, t.parent_id, t.position, t.is_sop{$also}, t.tags, t.updated_at FROM %i t WHERE {$where} ORDER BY t.position IS NULL, t.position, t.title LIMIT %d", array_merge( $more, array( $entity->table() ), $args, array( self::TREE ) ) ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+		$ids  = $this->plugin->service( 'docs' )->repository()->ids( new ListQuery(), $scope, 'position,title', self::TREE );
+		$read = $ids ? (array) $wpdb->get_results( $wpdb->prepare( 'SELECT t.id, t.uid, t.number, t.title, t.description, t.icon, t.parent_id, t.position, t.is_sop, t.tags, t.updated_at' . implode( '', array_fill( 0, count( $more ), ', t.%i' ) ) . ' FROM %i t WHERE t.id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')', array_merge( $more, array( $entity->table() ), $ids ) ), ARRAY_A ) : array(); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+		$read = array_column( $read, null, 'id' );
+		$rows = array();
+		foreach ( $ids as $id ) {
+			if ( isset( $read[ $id ] ) ) {
+				$rows[] = $read[ $id ];
+			}
+		}
 		// The pages inside an archived doc are put away with it. Shown at the
 		// top instead, a drag would move them out of it for good.
 		$away = $this->archived_pages( $entity->table() );
@@ -643,21 +646,15 @@ final class Docs {
 		}
 		// Its place among the pages the mover can see; the order of the
 		// ones they cannot is theirs to keep.
-		global $wpdb;
-		$entity = $service->entity();
-		$scope  = $this->plugin->policy()->scope( $actor, $entity );
-		$where  = null === $parent_id ? 't.parent_id IS NULL' : 't.parent_id = %d';
-		$args   = null === $parent_id ? array() : array( $parent_id );
-		$where .= ' AND t.deleted_at IS NULL AND t.id <> %d';
-		$args[] = (int) $row['id'];
-		if ( null !== $scope ) {
-			$where .= ' AND (' . $scope[0] . ')';
-			$args   = array_merge( $args, $scope[1] );
+		$query        = new ListQuery();
+		$query->state = 'all';
+		if ( null === $parent_id ) {
+			$query->where( 't.parent_id IS NULL' );
+		} else {
+			$query->where( 't.parent_id = %d', array( $parent_id ) );
 		}
-		$siblings = array_map(
-			'intval',
-			(array) $wpdb->get_col( $wpdb->prepare( "SELECT t.id FROM %i t WHERE {$where} ORDER BY t.position IS NULL, t.position, t.title LIMIT %d", array_merge( array( $entity->table() ), $args, array( self::TREE ) ) ) ) // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
-		);
+		$query->where( 't.id <> %d', array( (int) $row['id'] ) );
+		$siblings = $service->repository()->ids( $query, $this->plugin->policy()->scope( $actor, $service->entity() ), 'position,title', self::TREE );
 		array_splice( $siblings, max( 0, min( count( $siblings ), $position ) ), 0, array( (int) $row['id'] ) );
 		foreach ( $siblings as $i => $id ) {
 			$this->quietly( $id, array( 'position' => $i ) );

@@ -765,40 +765,28 @@ final class Notifier {
 	public function mark( Actor $actor, array $in ): array {
 		global $wpdb;
 		$table = $this->plugin->entities()->get( 'notifications' )->table();
-		$set   = array();
-		$args  = array();
-		if ( isset( $in['read'] ) && $in['read'] ) {
-			$set[]  = 'read_at = COALESCE(read_at, %s)';
-			$args[] = gmdate( 'Y-m-d H:i:s' );
-		} elseif ( isset( $in['read'] ) ) {
-			$set[] = 'read_at = NULL';
-		}
-		if ( isset( $in['archive'] ) ) {
-			$set[]  = 'archived = %d';
-			$args[] = $in['archive'] ? 1 : 0;
-		}
-		if ( array_key_exists( 'snooze_until', $in ) ) {
-			if ( null === $in['snooze_until'] ) {
-				$set[] = 'hidden_until = NULL';
-			} else {
-				$set[]  = 'hidden_until = %s';
-				$args[] = Serializer::to_mysql( $in['snooze_until'] );
-			}
-		}
-		if ( ! $set ) {
+		$now   = gmdate( 'Y-m-d H:i:s' );
+		// What is asked of each column: 0 leaves it as it is.
+		$read    = isset( $in['read'] ) ? ( $in['read'] ? 1 : 2 ) : 0;
+		$archive = isset( $in['archive'] ) ? 1 : 0;
+		$hide    = array_key_exists( 'snooze_until', $in ) ? ( null === $in['snooze_until'] ? 2 : 1 ) : 0;
+		$all     = ! empty( $in['all'] );
+		$uids    = $all ? array( '' ) : array_values( (array) ( $in['uids'] ?? array() ) );
+		if ( ! $uids || ( 0 === $read && 0 === $archive && 0 === $hide ) ) {
 			return $this->counts( $actor );
 		}
-		$where  = 'member_id = %d';
-		$args[] = $actor->member_id;
-		if ( empty( $in['all'] ) ) {
-			$uids = array_values( (array) ( $in['uids'] ?? array() ) );
-			if ( ! $uids ) {
-				return $this->counts( $actor );
-			}
-			$where .= ' AND uid IN (' . implode( ',', array_fill( 0, count( $uids ), '%s' ) ) . ')';
-			$args   = array_merge( $args, $uids );
-		}
-		$wpdb->query( $wpdb->prepare( 'UPDATE %i SET ' . implode( ', ', $set ) . " WHERE {$where}", array_merge( array( $table ), $args ) ) ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+		$wpdb->query(
+			$wpdb->prepare(
+				'UPDATE %i SET read_at = CASE %d WHEN 1 THEN COALESCE(read_at, %s) WHEN 2 THEN NULL ELSE read_at END,'
+				. ' archived = CASE %d WHEN 1 THEN %d ELSE archived END,'
+				. ' hidden_until = CASE %d WHEN 1 THEN %s WHEN 2 THEN NULL ELSE hidden_until END'
+				. ' WHERE member_id = %d AND ( %d = 1 OR uid IN (' . implode( ',', array_fill( 0, count( $uids ), '%s' ) ) . ') )',
+				array_merge(
+					array( $table, $read, $now, $archive, ! empty( $in['archive'] ) ? 1 : 0, $hide, 1 === $hide ? Serializer::to_mysql( $in['snooze_until'] ) : $now, $actor->member_id, $all ? 1 : 0 ),
+					$uids
+				)
+			)
+		);
 		return $this->counts( $actor );
 	}
 

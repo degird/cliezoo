@@ -609,26 +609,22 @@ final class Messages {
 		global $wpdb;
 		$limit = max( 1, min( 50, (int) ( $in['limit'] ?? 20 ) ) );
 		$scope = $this->plugin->policy()->scope( $actor, $this->plugin->entities()->get( 'conversations' ) );
-		$where = array( 't.deleted_at IS NULL' );
-		$args  = array();
+		$query = new ListQuery();
+		// The threads that moved last, archived ones too.
+		$query->state = 'all';
+		$query->sort  = '-last_activity';
+		$query->limit = 20;
 		foreach ( array(
 			'client'  => 'clients',
 			'project' => 'projects',
 		) as $key => $entity ) {
 			if ( ! empty( $in[ $key ] ) && $this->plugin->entities()->has( $entity ) ) {
-				$ids     = $this->plugin->service( $entity )->repository()->ids_for( array( (string) $in[ $key ] ) );
-				$where[] = "t.{$key}_id = %d";
-				$args[]  = $ids ? (int) $ids[0] : 0;
+				$ids = $this->plugin->service( $entity )->repository()->ids_for( array( (string) $in[ $key ] ) );
+				$query->where( 't.%i = %d', array( $key . '_id', $ids ? (int) $ids[0] : 0 ) );
 			}
 		}
-		if ( null !== $scope ) {
-			$where[] = '(' . $scope[0] . ')';
-			$args    = array_merge( $args, $scope[1] );
-		}
-		$threads = $this->plugin->entities()->get( 'conversations' )->table();
-		$found   = (array) $wpdb->get_results( $wpdb->prepare( 'SELECT t.id, t.uid, t.title FROM %i t WHERE ' . implode( ' AND ', $where ) . ' ORDER BY t.last_activity DESC LIMIT 20', array_merge( array( $threads ), $args ) ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.NotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
-		$titles  = array();
-		foreach ( $found as $thread ) {
+		$titles = array();
+		foreach ( $this->plugin->service( 'conversations' )->repository()->list( $query, $scope )['rows'] as $thread ) {
 			$titles[ (int) $thread['id'] ] = $thread;
 		}
 		$messages = array();

@@ -11,6 +11,7 @@ declare( strict_types=1 );
 namespace Cliezoo\Platform\Boards;
 
 use Cliezoo\Core\Actions\ActionError;
+use Cliezoo\Core\Data\ListQuery;
 use Cliezoo\Core\Data\Repository;
 use Cliezoo\Core\Plugin;
 use Cliezoo\Platform\Permissions\Actor;
@@ -276,18 +277,11 @@ final class Boards {
 	 * @return array<int, int> List id to how many are finished.
 	 */
 	private function done_in( int $board_id, ?array $scope = null ): array {
-		global $wpdb;
-		$table = $this->plugin->entities()->get( 'tasks' )->table();
-		$where = 't.board_id = %d AND t.completed_at IS NOT NULL AND t.deleted_at IS NULL AND t.archived_at IS NULL AND t.parent_id IS NULL';
-		$args  = array( $table, $board_id );
-		if ( null !== $scope ) {
-			$where .= ' AND (' . $scope[0] . ')';
-			$args   = array_merge( $args, $scope[1] );
-		}
-		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT t.list_id AS list_id, COUNT(*) AS done FROM %i t WHERE {$where} GROUP BY t.list_id", $args ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
-		$out  = array();
-		foreach ( (array) $rows as $row ) {
-			$out[ (int) $row['list_id'] ] = (int) $row['done'];
+		$query = new ListQuery();
+		$query->where( 't.board_id = %d AND t.completed_at IS NOT NULL AND t.parent_id IS NULL', array( $board_id ) );
+		$out = array();
+		foreach ( $this->plugin->service( 'tasks' )->repository()->rollup( $query, $scope, 'list_id' ) as $list => $found ) {
+			$out[ (int) $list ] = $found['count'];
 		}
 		return $out;
 	}
@@ -303,15 +297,9 @@ final class Boards {
 	 * @return int
 	 */
 	public function count_in( int $list_id, ?array $scope = null ): int {
-		global $wpdb;
-		$table = $this->plugin->entities()->get( 'tasks' )->table();
-		$where = 't.list_id = %d AND t.deleted_at IS NULL AND t.archived_at IS NULL AND t.parent_id IS NULL';
-		$args  = array( $table, $list_id );
-		if ( null !== $scope ) {
-			$where .= ' AND (' . $scope[0] . ')';
-			$args   = array_merge( $args, $scope[1] );
-		}
-		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM %i t WHERE {$where}", $args ) ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+		$query = new ListQuery();
+		$query->where( 't.list_id = %d AND t.parent_id IS NULL', array( $list_id ) );
+		return $this->plugin->service( 'tasks' )->repository()->count( $query, $scope );
 	}
 
 	/**

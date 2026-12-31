@@ -38,6 +38,13 @@ final class TimeSummary {
 	private const BANDS = 12;
 
 	/**
+	 * The days a query is given when nobody asked for any: before and after
+	 * every one time can be kept on.
+	 */
+	private const FIRST_DAY = '1000-01-01';
+	private const LAST_DAY  = '9999-12-31';
+
+	/**
 	 * The plugin.
 	 *
 	 * @var Plugin
@@ -63,23 +70,18 @@ final class TimeSummary {
 	}
 
 	/**
-	 * What limits what this actor is shown.
+	 * Whether these numbers are kept to the person's own time.
+	 *
+	 * "own" and "team" both narrow to the person: a team total nobody can
+	 * open is a number without a question behind it.
 	 *
 	 * @param Actor $actor Who is asking.
-	 * @return array{0: string, 1: array<int, mixed>} SQL and its arguments.
+	 * @return int 1 or 0, as the queries take it.
 	 */
-	private function scope( Actor $actor ): array {
-		$sql  = 'deleted_at IS NULL';
-		$args = array();
-		if ( 'all' !== $actor->scope( 'time' ) ) {
-			// "own" and "team" both narrow to the person for these
-			// numbers: a team total nobody can open is a number without a
-			// question behind it.
-			$sql   .= ' AND member_id = %d';
-			$args[] = $actor->member_id;
-		}
-		return array( $sql, $args );
+	private function only_own( Actor $actor ): int {
+		return 'all' !== $actor->scope( 'time' ) ? 1 : 0;
 	}
+
 
 	/**
 	 * The cards at the top of the Time screen.
@@ -89,9 +91,10 @@ final class TimeSummary {
 	 */
 	public function cards( Actor $actor ): array {
 		global $wpdb;
-		list( $where, $args ) = $this->scope( $actor );
-		$table                = $this->table();
-		$today                = current_time( 'Y-m-d' );
+		$own   = $this->only_own( $actor );
+		$me    = $actor->member_id;
+		$table = $this->table();
+		$today = current_time( 'Y-m-d' );
 		// The week the workspace keeps, as the list's own "this week" does;
 		// from Monday whatever it said, the two disagreed.
 		$week  = substr( \Cliezoo\Core\Data\DateRange::resolve( 'this_week', true )[0], 0, 10 );
@@ -106,9 +109,22 @@ final class TimeSummary {
 		// by addition, so it goes the same way.
 		$money = $actor->sees_finance();
 
-		$sum = static function ( string $extra, array $more ) use ( $wpdb, $table, $where, $args, $money ): array {
-			$sql = "SELECT COALESCE(SUM(minutes),0) AS minutes, COALESCE(SUM(amount),0) AS amount FROM %i WHERE {$where}{$extra}";
-			$row = $wpdb->get_row( $wpdb->prepare( $sql, array_merge( array( $table ), $args, $more ) ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+		$sum = static function ( bool $billable, bool $unbilled, string $from = '', string $before = '' ) use ( $wpdb, $table, $own, $me, $money ): array {
+			$row = $wpdb->get_row( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+				$wpdb->prepare(
+					'SELECT COALESCE(SUM(minutes),0) AS minutes, COALESCE(SUM(amount),0) AS amount FROM %i WHERE deleted_at IS NULL AND ( %d = 0 OR member_id = %d )'
+					. ' AND ( %d = 0 OR billable = 1 ) AND ( %d = 0 OR invoice_line_id IS NULL ) AND ( %d = 0 OR ( spent_on >= %s AND spent_on < %s ) )',
+					$table,
+					$own,
+					$me,
+					$billable ? 1 : 0,
+					$unbilled ? 1 : 0,
+					'' !== $from ? 1 : 0,
+					'' !== $from ? $from : self::FIRST_DAY,
+					'' !== $before ? $before : self::LAST_DAY
+				),
+				ARRAY_A
+			);
 			$out = array( 'minutes' => (int) ( $row['minutes'] ?? 0 ) );
 			if ( $money ) {
 				$out['amount'] = (int) ( $row['amount'] ?? 0 );
@@ -116,20 +132,20 @@ final class TimeSummary {
 			return $out;
 		};
 
-		$billable   = $sum( ' AND billable = 1', array() );
-		$everything = $sum( '', array() );
+		$billable   = $sum( true, false );
+		$everything = $sum( false, false );
 
 		// What money these figures are in. Sent rather than assumed,
 		// because the screen was showing the workspace's own symbol in
 		// front of them — a studio billing in euros read dollars.
-		$seen = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT currency FROM %i WHERE {$where} AND currency <> '' LIMIT 3", array_merge( array( $table ), $args ) ) ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+		$seen = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT currency FROM %i WHERE deleted_at IS NULL AND ( %d = 0 OR member_id = %d ) AND currency <> '' LIMIT 3", $table, $own, $me ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 
 		return array(
 			'currency' => 1 === count( (array) $seen ) ? (string) $seen[0] : '',
 			'mixed'    => count( (array) $seen ) > 1,
-			'today'    => $sum( ' AND spent_on = %s', array( $today ) ),
-			'week'     => $sum( ' AND spent_on >= %s AND spent_on < %s', array( $week, $next_week ) ),
-			'month'    => $sum( ' AND spent_on >= %s AND spent_on < %s', array( $month, $next_month ) ),
+			'today'    => $sum( false, false, $today, gmdate( 'Y-m-d', strtotime( '+1 day', strtotime( $today ) ) ) ),
+			'week'     => $sum( false, false, $week, $next_week ),
+			'month'    => $sum( false, false, $month, $next_month ),
 			// What share of the time is work somebody is paying for. The
 			// number a studio actually runs on, and the one neither
 			// competitor shows.
@@ -138,7 +154,7 @@ final class TimeSummary {
 				: 0,
 			// Work done and not yet billed: money the studio has earned
 			// and not asked for.
-			'unbilled' => $sum( ' AND billable = 1 AND invoice_line_id IS NULL', array() ),
+			'unbilled' => $sum( true, true ),
 		);
 	}
 
@@ -166,33 +182,42 @@ final class TimeSummary {
 			'task'    => 'tasks',
 		);
 
-		list( $where, $args ) = $this->scope( $actor );
-		if ( '' !== $from ) {
-			$where .= ' AND spent_on >= %s';
-			$args[] = $from;
-		}
-		if ( '' !== $to ) {
-			$where .= ' AND spent_on <= %s';
-			$args[] = $to;
-		}
-
-		$table = $this->table();
+		$own    = $this->only_own( $actor );
+		$ranged = '' !== $from || '' !== $to ? 1 : 0;
+		$from   = '' !== $from ? $from : self::FIRST_DAY;
+		$to     = '' !== $to ? $to : self::LAST_DAY;
+		$table  = $this->table();
 		if ( 'month' === $by ) {
-			$rows = $wpdb->get_results( // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
-				$wpdb->prepare( // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
-					"SELECT CONCAT(YEAR(spent_on), '-', LPAD(MONTH(spent_on), 2, '0')) AS band, COALESCE(SUM(minutes),0) AS minutes, COALESCE(SUM(amount),0) AS amount, COUNT(DISTINCT NULLIF(currency, '')) AS currencies, MAX(currency) AS currency"
-					. " FROM %i WHERE {$where} GROUP BY band ORDER BY band DESC LIMIT %d", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
-					array_merge( array( $table ), $args, array( self::BANDS ) )
+			$rows = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+				$wpdb->prepare(
+					"SELECT DATE_FORMAT(spent_on, '%%Y-%%m') AS band, COALESCE(SUM(minutes),0) AS minutes, COALESCE(SUM(amount),0) AS amount, COUNT(DISTINCT NULLIF(currency, '')) AS currencies, MAX(currency) AS currency"
+					. ' FROM %i WHERE deleted_at IS NULL AND ( %d = 0 OR member_id = %d ) AND ( %d = 0 OR spent_on BETWEEN %s AND %s ) GROUP BY band ORDER BY band DESC LIMIT %d',
+					$table,
+					$own,
+					$actor->member_id,
+					$ranged,
+					$from,
+					$to,
+					self::BANDS
 				),
 				ARRAY_A
 			);
 		} else {
 			$column = $columns[ $by ] ?? 'project_id';
-			$rows   = $wpdb->get_results( // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
-				$wpdb->prepare( // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+			$rows   = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+				$wpdb->prepare(
 					"SELECT %i AS band, COALESCE(SUM(minutes),0) AS minutes, COALESCE(SUM(amount),0) AS amount, COUNT(DISTINCT NULLIF(currency, '')) AS currencies, MAX(currency) AS currency"
-					. " FROM %i WHERE {$where} AND %i IS NOT NULL GROUP BY %i ORDER BY minutes DESC LIMIT %d", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
-					array_merge( array( $column, $table ), $args, array( $column, $column, self::BANDS ) )
+					. ' FROM %i WHERE deleted_at IS NULL AND ( %d = 0 OR member_id = %d ) AND ( %d = 0 OR spent_on BETWEEN %s AND %s ) AND %i IS NOT NULL GROUP BY %i ORDER BY minutes DESC LIMIT %d',
+					$column,
+					$table,
+					$own,
+					$actor->member_id,
+					$ranged,
+					$from,
+					$to,
+					$column,
+					$column,
+					self::BANDS
 				),
 				ARRAY_A
 			);
@@ -233,16 +258,14 @@ final class TimeSummary {
 		if ( ! $task_ids ) {
 			return array();
 		}
-		list( $where, $args ) = $this->scope( $actor );
-		$table                = $this->table();
-		$rows                 = $wpdb->get_results( // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+		$rows = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 			$wpdb->prepare(
-				"SELECT task_id, COALESCE(SUM(minutes),0) AS minutes, COALESCE(SUM(CASE WHEN billable = 1 THEN minutes ELSE 0 END),0) AS billable FROM %i WHERE {$where} AND task_id IN (" . implode( ',', array_fill( 0, count( $task_ids ), '%d' ) ) . ') GROUP BY task_id', // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
-				array_merge( array( $table ), $args, $task_ids )
+				'SELECT task_id, COALESCE(SUM(minutes),0) AS minutes, COALESCE(SUM(CASE WHEN billable = 1 THEN minutes ELSE 0 END),0) AS billable FROM %i WHERE deleted_at IS NULL AND ( %d = 0 OR member_id = %d ) AND task_id IN (' . implode( ',', array_fill( 0, count( $task_ids ), '%d' ) ) . ') GROUP BY task_id',
+				array_merge( array( $this->table(), $this->only_own( $actor ), $actor->member_id ), $task_ids )
 			),
 			ARRAY_A
 		);
-		$out                  = array();
+		$out  = array();
 		foreach ( (array) $rows as $row ) {
 			$out[ (int) $row['task_id'] ] = array(
 				'minutes'  => (int) $row['minutes'],
@@ -295,22 +318,21 @@ final class TimeSummary {
 	 */
 	public function against_estimates( Actor $actor, string $project = '' ): array {
 		global $wpdb;
-		list( $where, $args ) = $this->scope( $actor );
-		$table                = $this->table();
+		$own   = $this->only_own( $actor );
+		$me    = $actor->member_id;
+		$table = $this->table();
 
 		$id    = 0;
 		$named = array();
 		if ( '' !== $project ) {
 			// Read as the person asking: a project's name and hours budget
 			// are the project's, not time's to hand to anybody.
-			$named  = $this->plugin->service( 'projects' )->load( $actor, $project, Policy::VIEW );
-			$id     = (int) $named['id'];
-			$where .= ' AND project_id = %d';
-			$args[] = $id;
+			$named = $this->plugin->service( 'projects' )->load( $actor, $project, Policy::VIEW );
+			$id    = (int) $named['id'];
 		}
 
 		$spent = array();
-		$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT task_id, COALESCE(SUM(minutes),0) AS minutes FROM %i WHERE {$where} AND task_id IS NOT NULL GROUP BY task_id", array_merge( array( $table ), $args ) ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+		$rows  = $wpdb->get_results( $wpdb->prepare( 'SELECT task_id, COALESCE(SUM(minutes),0) AS minutes FROM %i WHERE deleted_at IS NULL AND ( %d = 0 OR member_id = %d ) AND ( %d = 0 OR project_id = %d ) AND task_id IS NOT NULL GROUP BY task_id', $table, $own, $me, $id, $id ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 		foreach ( (array) $rows as $row ) {
 			$spent[ (int) $row['task_id'] ] = (int) $row['minutes'];
 		}
@@ -340,7 +362,7 @@ final class TimeSummary {
 		// project itself went missing from what it had spent (D-0017).
 		$on_project = 0;
 		if ( $project_row ) {
-			$on_project = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COALESCE(SUM(minutes),0) FROM %i WHERE {$where}", array_merge( array( $table ), $args ) ) ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+			$on_project = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COALESCE(SUM(minutes),0) FROM %i WHERE deleted_at IS NULL AND ( %d = 0 OR member_id = %d ) AND project_id = %d', $table, $own, $me, $id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
 		}
 		return array(
 			'tasks'   => $tasks,

@@ -467,11 +467,30 @@ final class Conversations {
 		if ( ! $ids || ! $actor->member_id ) {
 			return array();
 		}
-		$comments                = $this->plugin->entities()->get( 'comments' )->table();
-		$people                  = $this->plugin->entities()->get( 'conversation_people' )->table();
-		list( $involved, $args ) = $this->involved_sql( $actor, 'x' );
-		$rows                    = (array) $wpdb->get_results( $wpdb->prepare( "SELECT c.object_id, COUNT(*) AS n FROM %i c JOIN %i x ON x.id = c.object_id LEFT JOIN %i p ON p.conversation_id = c.object_id AND p.member_id = %d WHERE c.object_type = 'conversations' AND c.object_id IN (" . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ") AND c.deleted_at IS NULL AND c.send_at IS NULL AND c.created_by <> %d AND ( %d = 0 OR c.internal = 0 ) AND (p.read_at IS NULL OR c.created_at > p.read_at) AND ({$involved}) GROUP BY c.object_id", array_merge( array( $comments, $this->plugin->entities()->get( 'conversations' )->table(), $people, $actor->member_id ), $ids, array( $actor->member_id, $actor->is_client() ? 1 : 0 ), $args ) ), ARRAY_A ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
-		$out                     = array();
+		$comments = $this->plugin->entities()->get( 'comments' )->table();
+		$people   = $this->plugin->entities()->get( 'conversation_people' )->table();
+		$access   = $wpdb->prefix . 'cliezoo_access';
+		$me       = $actor->member_id;
+		$client   = $actor->is_client() ? 1 : 0;
+		// Part of a thread the way involved_sql() says it.
+		$rows = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				'SELECT c.object_id, COUNT(*) AS n FROM %i c JOIN %i x ON x.id = c.object_id LEFT JOIN %i p ON p.conversation_id = c.object_id AND p.member_id = %d'
+				. " WHERE c.object_type = 'conversations' AND c.object_id IN (" . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')'
+				. ' AND c.deleted_at IS NULL AND c.send_at IS NULL AND c.created_by <> %d AND ( %d = 0 OR c.internal = 0 ) AND ( p.read_at IS NULL OR c.created_at > p.read_at )'
+				. ' AND ( %d = 1 OR x.owner_id = %d OR x.created_by = %d'
+				. ' OR EXISTS (SELECT 1 FROM %i ip WHERE ip.conversation_id = x.id AND ip.member_id = %d AND ip.joined = 1)'
+				. " OR EXISTS (SELECT 1 FROM %i ia WHERE ia.object_type = 'conversations' AND ia.object_id = x.id AND ia.principal_type = 'user' AND ia.principal_id = %d) )"
+				. ' GROUP BY c.object_id',
+				array_merge(
+					array( $comments, $this->plugin->entities()->get( 'conversations' )->table(), $people, $me ),
+					$ids,
+					array( $me, $client, $client, $me, $me, $people, $me, $access, $me )
+				)
+			),
+			ARRAY_A
+		);
+		$out  = array();
 		foreach ( $rows as $row ) {
 			$out[ (int) $row['object_id'] ] = (int) $row['n'];
 		}
@@ -618,7 +637,7 @@ final class Conversations {
 		$ids      = array_map( static fn( array $row ): int => (int) $row['id'], $rows );
 		$comments = $this->plugin->entities()->get( 'comments' )->table();
 		$lasts    = array();
-		foreach ( (array) $wpdb->get_results( $wpdb->prepare( "SELECT c.object_id, c.body, c.internal, c.created_by, c.created_at FROM %i c JOIN (SELECT object_id, CAST(SUBSTRING(MAX(CONCAT(DATE_FORMAT(created_at, '%%Y%%m%%d%%H%%i%%s'), LPAD(id, 20, '0'))), 15) AS UNSIGNED) AS last FROM %i WHERE object_type = 'conversations' AND object_id IN (" . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ') AND deleted_at IS NULL AND send_at IS NULL AND ( %d = 0 OR internal = 0 ) GROUP BY object_id) m ON m.last = c.id', array_merge( array( $comments, $comments ), $ids, array( $actor->is_client() ? 1 : 0 ) ) ), ARRAY_A ) as $last ) {
+		foreach ( (array) $wpdb->get_results( $wpdb->prepare( "SELECT c.object_id, c.body, c.internal, c.created_by, c.created_at FROM %i c JOIN (SELECT object_id, CAST(SUBSTRING(MAX(CONCAT(DATE_FORMAT(created_at, '%%Y%%m%%d%%H%%i%%s'), SUBSTR(CONCAT('00000000000000000000', id), -20))), 15) AS UNSIGNED) AS last FROM %i WHERE object_type = 'conversations' AND object_id IN (" . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ') AND deleted_at IS NULL AND send_at IS NULL AND ( %d = 0 OR internal = 0 ) GROUP BY object_id) m ON m.last = c.id', array_merge( array( $comments, $comments ), $ids, array( $actor->is_client() ? 1 : 0 ) ) ), ARRAY_A ) as $last ) {
 			$lasts[ (int) $last['object_id'] ] = $last;
 		}
 		$names = $this->plugin->service( 'members' )->repository()->refs( array_map( static fn( array $one ): int => (int) $one['created_by'], $lasts ) );

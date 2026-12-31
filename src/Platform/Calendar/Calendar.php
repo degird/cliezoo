@@ -10,6 +10,7 @@ declare( strict_types=1 );
 namespace Cliezoo\Platform\Calendar;
 
 use Cliezoo\Core\Actions\ActionError;
+use Cliezoo\Core\Data\ListQuery;
 use Cliezoo\Core\Plugin;
 use Cliezoo\Platform\Members\Members;
 use Cliezoo\Platform\Permissions\Actor;
@@ -542,13 +543,10 @@ final class Calendar {
 		callable $shape,
 		array $only = array()
 	): array {
-		global $wpdb;
-
 		if ( ! $this->plugin->entities()->has( $entity ) ) {
 			return array();
 		}
 		$service = $this->plugin->service( $entity );
-		$table   = $this->plugin->entities()->get( $entity )->table();
 		$spec    = $this->plugin->entities()->get( $entity );
 		if ( ! $spec->has_column( $column ) ) {
 			return array();
@@ -570,59 +568,41 @@ final class Calendar {
 			return array();
 		}
 
-		$where = array( "t.{$column} IS NOT NULL", "t.{$column} <> ''" );
-		$args  = array();
+		$query = new ListQuery();
+		// Archived ones too: they still fall on their day.
+		$query->state = 'all';
+		$query->where( "t.%i IS NOT NULL AND t.%i <> ''", array( $column, $column ) );
 		$timed = isset( $spec->fields[ $column ] ) && 'datetime' === $spec->fields[ $column ]->type;
 
 		if ( 'time_off' === $entity && $spec->has_column( 'ends_on' ) ) {
 			// Time off that began before the range and runs into it is in
 			// it: a fortnight away from 28 March is there in the week of 6
 			// April (D-0228).
-			$where[] = "t.{$column} <= %s";
-			$args[]  = $to;
-			$where[] = "COALESCE(NULLIF(t.ends_on, ''), t.{$column}) >= %s";
-			$args[]  = $from;
+			$query->where( "t.%i <= %s AND COALESCE(NULLIF(t.ends_on, ''), t.%i) >= %s", array( $column, $to, $column, $from ) );
 		} elseif ( $timed ) {
 			// A time is kept in UTC and the days asked for are the studio's,
 			// so the range is the studio's days in UTC. Compared with the
 			// UTC days, an evening meeting west of Greenwich fell on the
 			// next day, or out of the month (D-0225).
-			$where[] = "t.{$column} >= %s";
-			$args[]  = get_gmt_from_date( $from . ' 00:00:00' );
-			$where[] = "t.{$column} <= %s";
-			$args[]  = get_gmt_from_date( $to . ' 23:59:59' );
+			$query->where( 't.%i >= %s AND t.%i <= %s', array( $column, get_gmt_from_date( $from . ' 00:00:00' ), $column, get_gmt_from_date( $to . ' 23:59:59' ) ) );
 		} else {
 			// A date is compared as a string, so the range has to cover the
 			// whole of the last day.
-			$where[] = "t.{$column} >= %s";
-			$args[]  = $from;
-			$where[] = "t.{$column} <= %s";
-			$args[]  = $to . ' 23:59:59';
+			$query->where( 't.%i >= %s AND t.%i <= %s', array( $column, $from, $column, $to . ' 23:59:59' ) );
 		}
 
-		if ( $spec->soft_delete ) {
-			$where[] = 't.deleted_at IS NULL';
-		}
 		foreach ( $only as $name => $value ) {
-			if ( $spec->has_column( (string) $name ) ) {
-				$where[] = "t.{$name} = %d";
-				$args[]  = (int) $value;
+			$query->where( 't.%i = %d', array( (string) $name, (int) $value ) );
+		}
+
+		$ids   = $service->repository()->ids( $query, $scope, $column, self::PER_LAYER );
+		$found = $service->repository()->find_many( $ids );
+		$rows  = array();
+		foreach ( $ids as $id ) {
+			if ( isset( $found[ $id ] ) ) {
+				$rows[] = $found[ $id ];
 			}
 		}
-		if ( is_array( $scope ) ) {
-			$where[] = '(' . $scope[0] . ')';
-			$args    = array_merge( $args, (array) $scope[1] );
-		}
-
-		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
-		$rows = (array) $wpdb->get_results(
-			$wpdb->prepare( // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
-				'SELECT * FROM %i t WHERE ' . implode( ' AND ', $where ) // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
-				. ' ORDER BY t.%i ASC LIMIT %d',
-				array_merge( array( $table ), $args, array( $column, self::PER_LAYER ) )
-			),
-			ARRAY_A
-		);
 
 		$out = array();
 		foreach ( $rows as $row ) {

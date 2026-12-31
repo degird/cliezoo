@@ -3,7 +3,7 @@
  * Plugin Name:       Cliezoo
  * Plugin URI:        https://cliezoo.com/
  * Description:       Run your whole client business inside WordPress: CRM, projects, tasks, files, client portal, documents with e-signature, invoices and payments, time tracking, reminders and AI helpers.
- * Version:           1.0.5
+ * Version:           1.0.6
  * Requires at least: 7.0
  * Requires PHP:      8.1
  * Author:            Degird
@@ -20,7 +20,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'CLIEZOO_VERSION', '1.0.5' );
+define( 'CLIEZOO_VERSION', '1.0.6' );
 define( 'CLIEZOO_FILE', __FILE__ );
 define( 'CLIEZOO_PATH', plugin_dir_path( __FILE__ ) );
 define( 'CLIEZOO_URL', plugin_dir_url( __FILE__ ) );

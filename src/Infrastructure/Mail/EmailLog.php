@@ -116,16 +116,13 @@ final class EmailLog {
 				continue;
 			}
 			$entity = $this->plugin->entities()->get( $type );
-			$scope  = $this->plugin->policy()->scope( $actor, $entity );
-			if ( null === $scope ) {
+			if ( null === $this->plugin->policy()->scope( $actor, $entity ) ) {
 				$parts[] = 't.object_type = %s';
 				$args[]  = $type;
 				continue;
 			}
-			if ( '1=0' === $scope[0] ) {
-				continue;
-			}
-			$ids = array_map( 'intval', $wpdb->get_col( $wpdb->prepare( "SELECT t.id FROM %i t WHERE t.id IN (SELECT object_id FROM %i WHERE client_id = %d AND object_type = %s) AND ({$scope[0]})", array_merge( array( $entity->table(), $log, $client, $type ), $scope[1] ) ) ) ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+			$about = array_map( 'intval', $wpdb->get_col( $wpdb->prepare( 'SELECT DISTINCT object_id FROM %i WHERE client_id = %d AND object_type = %s AND object_id IS NOT NULL', $log, $client, $type ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$ids   = $this->plugin->policy()->visible( $actor, $entity, $about );
 			if ( $ids ) {
 				$parts[] = '( t.object_type = %s AND t.object_id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ') )';
 				$args    = array_merge( $args, array( $type ), $ids );

@@ -11,6 +11,7 @@ namespace Cliezoo\Platform\Permissions;
 
 use Cliezoo\Core\Data\Entity;
 use Cliezoo\Core\Data\EntityRegistry;
+use Cliezoo\Core\Data\ListQuery;
 use Cliezoo\Core\Data\Repository;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -423,15 +424,29 @@ final class Policy {
 	 * @return bool
 	 */
 	public function row_in_scope( Actor $actor, Entity $entity, array $row ): bool {
-		global $wpdb;
+		return array() !== $this->visible( $actor, $entity, array( (int) $row['id'] ) );
+	}
+
+	/**
+	 * The ones among some rows that the actor's scope reaches, in one query.
+	 *
+	 * @param Actor  $actor  Actor.
+	 * @param Entity $entity Entity.
+	 * @param int[]  $ids    Row ids.
+	 * @return int[]
+	 */
+	public function visible( Actor $actor, Entity $entity, array $ids ): array {
 		$scope = $this->scope( $actor, $entity );
-		if ( null === $scope ) {
-			return true;
+		if ( null === $scope || ! $ids ) {
+			return $ids;
 		}
 		if ( '1=0' === $scope[0] ) {
-			return false;
+			return array();
 		}
-		return (bool) $wpdb->get_var( $wpdb->prepare( "SELECT 1 FROM %i t WHERE t.id = %d AND ({$scope[0]})", array_merge( array( $entity->table(), (int) $row['id'] ), $scope[1] ) ) ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+		$query        = new ListQuery();
+		$query->state = 'any';
+		$query->where( 't.id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')', array_values( $ids ) );
+		return ( new Repository( $entity, $this->entities ) )->ids( $query, $scope, 'id', count( $ids ) );
 	}
 
 	/**
@@ -495,11 +510,23 @@ final class Policy {
 		$extra = apply_filters( 'cliezoo_policy_scope_extra', null, $actor, $entity );
 		if ( is_array( $extra ) && isset( $extra[0] ) && '' !== $extra[0] ) {
 			if ( null === $scope ) {
-				return array( (string) $extra[0], (array) $extra[1] );
+				return self::grouped( array( (string) $extra[0], (array) $extra[1] ) );
 			}
-			return array( '(' . $scope[0] . ') AND (' . $extra[0] . ')', array_merge( $scope[1], (array) $extra[1] ) );
+			$scope = array( '(' . $scope[0] . ') AND (' . $extra[0] . ')', array_merge( $scope[1], (array) $extra[1] ) );
 		}
-		return $scope;
+		return self::grouped( $scope );
+	}
+
+	/**
+	 * A scope in brackets of its own. "Mine, or shared with me" next to
+	 * another condition is otherwise read as "mine, whatever else was asked":
+	 * AND binds before OR. Said once here, no query has to remember it.
+	 *
+	 * @param array{0:string,1:array<int, mixed>}|null $scope Scope.
+	 * @return array{0:string,1:array<int, mixed>}|null
+	 */
+	private static function grouped( ?array $scope ): ?array {
+		return null === $scope || '' === $scope[0] || '1=0' === $scope[0] ? $scope : array( '( ' . $scope[0] . ' )', $scope[1] );
 	}
 
 	/**
@@ -712,14 +739,9 @@ final class Policy {
 	private function role_on( Actor $actor, string $type, int $id ): ?string {
 		global $wpdb;
 		$access = $wpdb->prefix . 'cliezoo_access';
-		$who    = "( principal_type = 'user' AND principal_id = %d )";
-		$args   = array( $type, $id, $actor->member_id );
-		if ( $actor->team_ids ) {
-			$who .= " OR ( principal_type = 'team' AND principal_id IN (" . implode( ',', array_fill( 0, count( $actor->team_ids ), '%d' ) ) . ') )';
-			$args = array_merge( $args, array_map( 'intval', $actor->team_ids ) );
-		}
-		$roles = (array) $wpdb->get_col( $wpdb->prepare( "SELECT role FROM %i WHERE object_type = %s AND object_id = %d AND ( {$who} )", array_merge( array( $access ), $args ) ) ); // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
-		$best  = null;
+		$teams  = $actor->team_ids ? array_values( array_map( 'intval', $actor->team_ids ) ) : array( 0 );
+		$roles  = (array) $wpdb->get_col( $wpdb->prepare( "SELECT role FROM %i WHERE object_type = %s AND object_id = %d AND ( ( principal_type = 'user' AND principal_id = %d ) OR ( principal_type = 'team' AND principal_id IN (" . implode( ',', array_fill( 0, count( $teams ), '%d' ) ) . ') ) )', array_merge( array( $access, $type, $id, $actor->member_id ), $teams ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+		$best   = null;
 		foreach ( $roles as $role ) {
 			$rank = array_search( (string) $role, self::OBJECT_ROLES, true );
 			if ( false !== $rank && ( null === $best || $rank < $best ) ) {

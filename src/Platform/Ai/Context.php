@@ -134,23 +134,27 @@ final class Context {
 		global $wpdb;
 		$comments = $this->plugin->entities()->get( 'comments' );
 		$table    = $comments->table();
-		$where    = 'object_type = %s AND object_id = %d';
-		$args     = array( $entity->name, (int) $row['id'] );
-		if ( $comments->has_column( 'deleted_at' ) ) {
-			$where .= ' AND deleted_at IS NULL';
-		}
-		if ( ! $internal || ! $actor->is_staff() ) {
-			$where .= ' AND internal = 0';
-		}
-		// A message is sent when the release job clears its time, as
-		// everywhere else; until then it is only its author's.
-		if ( $comments->has_column( 'send_at' ) ) {
-			$where .= ' AND ( send_at IS NULL OR created_by = %d )';
-			$args[] = (int) $actor->member_id;
-		}
-		$args[] = max( 1, $most );
-		$rows   = (array) $wpdb->get_results( // phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.DirectDatabaseQuery -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
-			$wpdb->prepare( "SELECT created_by, created_at, body, internal FROM %i WHERE {$where} ORDER BY id DESC LIMIT %d", array_merge( array( $table ), $args ) ), // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+		// A column comments do not have is asked for as the id, and not used.
+		$trash = $comments->has_column( 'deleted_at' );
+		$later = $comments->has_column( 'send_at' );
+		$rows  = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
+			$wpdb->prepare(
+				'SELECT created_by, created_at, body, internal FROM %i WHERE object_type = %s AND object_id = %d'
+				. ' AND ( %d = 0 OR %i IS NULL ) AND ( %d = 0 OR internal = 0 )'
+				// A message is sent when the release job clears its time, as
+				// everywhere else; until then it is only its author's.
+				. ' AND ( %d = 0 OR %i IS NULL OR created_by = %d ) ORDER BY id DESC LIMIT %d',
+				$table,
+				$entity->name,
+				(int) $row['id'],
+				$trash ? 1 : 0,
+				$trash ? 'deleted_at' : 'id',
+				! $internal || ! $actor->is_staff() ? 1 : 0,
+				$later ? 1 : 0,
+				$later ? 'send_at' : 'id',
+				(int) $actor->member_id,
+				max( 1, $most )
+			),
 			ARRAY_A
 		);
 		if ( ! $rows ) {

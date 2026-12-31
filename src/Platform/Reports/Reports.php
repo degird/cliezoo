@@ -200,18 +200,18 @@ final class Reports {
 	 */
 	private function used(): array {
 		global $wpdb;
-		$parts = array();
-		$names = array();
+		$tables = array();
 		// Recurring schedules (Cliezoo Pro's) too: a studio whose only money is
 		// in them read an empty recurring-revenue report in its home currency.
 		foreach ( array( 'invoices', 'deals', 'documents', 'payments', 'expenses', 'time_entries', 'recurring_profiles' ) as $entity ) {
 			if ( $this->plugin->entities()->has( $entity ) ) {
-				$table   = $this->plugin->entities()->get( $entity );
-				$names[] = $table->table();
-				$parts[] = 'SELECT DISTINCT currency FROM %i WHERE ' . ( $table->soft_delete ? 'deleted_at IS NULL AND ' : '' ) . "currency <> ''";
+				$table = $this->plugin->entities()->get( $entity );
+				// One without a trash is asked about its id, and not by it.
+				$tables[] = array( $table->table(), $table->soft_delete ? 1 : 0, $table->soft_delete ? 'deleted_at' : 'id' );
 			}
 		}
-		$found = $parts ? (array) $wpdb->get_col( $wpdb->prepare( implode( ' UNION ', $parts ), $names ) ) : array(); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
+		$args  = array_merge( ...$tables );
+		$found = $tables ? (array) $wpdb->get_col( $wpdb->prepare( implode( ' UNION ', array_fill( 0, count( $tables ), "SELECT DISTINCT currency FROM %i WHERE ( %d = 0 OR %i IS NULL ) AND currency <> ''" ) ), $args ) ) : array(); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- Cliezoo's own tables; array_fill() writes the rest of the placeholders.
 		$found = array_map( 'strtoupper', array_map( 'strval', $found ) );
 		sort( $found );
 		return array_values( array_unique( $found ) );

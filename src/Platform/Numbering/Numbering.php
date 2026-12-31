@@ -177,9 +177,44 @@ final class Numbering {
 			// Only the first request of the new year resets (guarded by the period value).
 			$wpdb->query( $wpdb->prepare( 'UPDATE %i SET next_value = 1, period = %s WHERE series = %s AND period <> %s', $this->table(), $period, $series, $period ) );
 		}
+		if ( defined( 'DB_ENGINE' ) && 'sqlite' === DB_ENGINE ) {
+			return $this->format( $config, $this->claim( $series ), $now );
+		}
 		$wpdb->query( $wpdb->prepare( 'UPDATE %i SET next_value = LAST_INSERT_ID(next_value + 1) WHERE series = %s', $this->table(), $series ) );
 		$value = (int) $wpdb->get_var( 'SELECT LAST_INSERT_ID()' ) - 1;
 		return $this->format( $config, $value, $now );
+	}
+
+	/**
+	 * Takes the next value where the database has no LAST_INSERT_ID( value ),
+	 * as SQLite has not (WordPress Playground runs on it). The counter only
+	 * moves on from the value just read, so of two requests reading the same
+	 * one, one gets it and the other reads again.
+	 *
+	 * @param string $series Series key.
+	 * @return int
+	 * @throws \RuntimeException When the counter cannot be moved on.
+	 */
+	private function claim( string $series ): int {
+		global $wpdb;
+		for ( $try = 0; $try < 100; $try++ ) {
+			$value = (int) $this->get( $series )['next_value'];
+			$moved = $wpdb->update(
+				$this->table(),
+				array( 'next_value' => $value + 1 ),
+				array(
+					'series'     => $series,
+					'next_value' => $value,
+				)
+			);
+			if ( 1 === $moved ) {
+				return $value;
+			}
+			if ( false === $moved ) {
+				break;
+			}
+		}
+		throw new \RuntimeException( 'The next number could not be taken.' );
 	}
 
 	/**

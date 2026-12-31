@@ -12,6 +12,7 @@ namespace Cliezoo\Platform\Invoices;
 use Cliezoo\Core\Actions\ActionError;
 use Cliezoo\Core\Actions\ActionRegistry;
 use Cliezoo\Core\Actions\Op;
+use Cliezoo\Core\Data\ListQuery;
 use Cliezoo\Core\Plugin;
 use Cliezoo\Platform\Permissions\Actor;
 
@@ -112,37 +113,46 @@ final class InvoiceActions {
 				)
 				->run(
 					static function ( Actor $actor ) use ( $plugin ): array {
-						global $wpdb;
-						$table = $plugin->entities()->get( 'invoices' )->table();
-						$month = substr( current_time( 'Y-m-d' ), 0, 7 ) . '-01';
+						$invoices = $plugin->service( 'invoices' )->repository();
+						$month    = substr( current_time( 'Y-m-d' ), 0, 7 ) . '-01';
 
 						// Scoped the way every other read of invoices is,
 						// so somebody who may only see their own clients'
 						// invoices is not handed the workspace's totals.
-						$scope = $plugin->policy()->scope( $actor, $plugin->entities()->get( 'invoices' ) );
-						$where = null === $scope ? '1=1' : (string) $scope[0];
-						$args  = null === $scope ? array() : (array) $scope[1];
+						$scope = $plugin->policy()->scope( $actor, $invoices->entity() );
+						$ask   = static function ( string $only = '', array $args = array(), string $sum = '', string $by = 'currency' ) use ( $invoices, $scope ): array {
+							$query        = new ListQuery();
+							$query->state = 'all';
+							$query->where( "t.finalized_at IS NOT NULL AND t.status NOT IN ('void','uncollectible')" );
+							if ( '' !== $only ) {
+								$query->where( $only, $args );
+							}
+							return $invoices->rollup( $query, $scope, $by, $sum );
+						};
 
-						// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Cliezoo's own tables.
-						$rows = $wpdb->get_results(
-							$wpdb->prepare( // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
-								'SELECT COUNT(DISTINCT t.client_id) AS clients,'
-								. ' SUM(CASE WHEN t.sent_at IS NOT NULL THEN 1 ELSE 0 END) AS sent,'
-								. ' SUM(CASE WHEN t.issue_date >= %s THEN 1 ELSE 0 END) AS this_month,'
-								. ' SUM(CASE WHEN t.issue_date >= %s THEN t.total ELSE 0 END) AS value,'
-								. ' COALESCE(SUM(t.due_total),0) AS outstanding,'
-								. ' COALESCE(SUM(CASE WHEN t.due_date IS NOT NULL AND t.due_date < %s THEN t.due_total ELSE 0 END),0) AS late,'
-								. ' t.currency AS currency'
-								. " FROM %i t WHERE {$where} AND t.finalized_at IS NOT NULL" // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- What is put into the text is SQL from code with its own placeholders; every value is bound here.
-								. " AND t.deleted_at IS NULL AND t.status NOT IN ('void','uncollectible')"
-								. ' GROUP BY t.currency ORDER BY outstanding DESC LIMIT 5',
-								array_merge( array( $month, $month, current_time( 'Y-m-d' ), $table ), $args )
-							),
-							ARRAY_A
-						);
+						$owed = $ask( '', array(), 'due_total' );
+						uasort( $owed, static fn( array $a, array $b ): int => $b['sum'] <=> $a['sum'] );
+						$owed = array_slice( $owed, 0, 5, true );
+						$sent = $ask( 't.sent_at IS NOT NULL' );
+						$new  = $ask( 't.issue_date >= %s', array( $month ), 'total' );
+						$late = $ask( 't.due_date < %s', array( current_time( 'Y-m-d' ) ), 'due_total' );
+
+						$rows = array();
+						foreach ( $owed as $currency => $total ) {
+							$clients = $ask( "COALESCE(t.currency, '') = %s AND t.client_id IS NOT NULL", array( (string) $currency ), '', 'client_id' );
+							$rows[]  = array(
+								'currency'    => $currency,
+								'clients'     => count( $clients ),
+								'sent'        => $sent[ $currency ]['count'] ?? 0,
+								'this_month'  => $new[ $currency ]['count'] ?? 0,
+								'value'       => $new[ $currency ]['sum'] ?? 0,
+								'outstanding' => $total['sum'],
+								'late'        => $late[ $currency ]['sum'] ?? 0,
+							);
+						}
 
 						$out = array();
-						foreach ( (array) $rows as $row ) {
+						foreach ( $rows as $row ) {
 							$out[] = array(
 								'currency'    => (string) $row['currency'],
 								'clients'     => (int) $row['clients'],
